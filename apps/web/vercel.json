@@ -1,0 +1,9 @@
+{
+  "functions": {
+    "src/app/api/board-scheduler/route.ts": {
+      "experimentalTriggers": [
+        { "type": "queue/v2beta", "topic": "family-board", "retryAfterSeconds": 30 }
+      ]
+    }
+  }
+}

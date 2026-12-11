@@ -1,0 +1,11 @@
+**/.env
+**/.env.local
+**/.env.*.local
+.family-invite
+**/.family-invite
+**/.DS_Store
+**/node_modules
+**/.next
+**/.turbo
+**/*.tsbuildinfo
+.git

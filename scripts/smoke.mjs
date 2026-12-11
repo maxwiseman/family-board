@@ -1,0 +1,123 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+const env = Object.fromEntries(
+  readFileSync(new URL("../apps/web/.env", import.meta.url), "utf-8")
+    .trim()
+    .split("\n")
+    .map((line) => {
+      const i = line.indexOf("=");
+      return [line.slice(0, i), line.slice(i + 1)];
+    }),
+);
+const origin = env.BETTER_AUTH_URL;
+assert.equal(new URL(origin).hostname, "localhost", "Only run against the isolated local development server");
+const headers = { "content-type": "application/json", origin };
+const request = (path, options = {}) => fetch(origin + path, options);
+const signup = JSON.stringify({
+  name: "Smoke Test",
+  email: "smoke-" + randomUUID() + "@example.test",
+  password: randomUUID() + "a!",
+});
+const denied = await request("/api/auth/sign-up/email", { method: "POST", headers, body: signup });
+assert.equal(denied.status, 403, "sign-up without invitation");
+const registered = await request("/api/auth/sign-up/email", {
+  method: "POST",
+  headers: { ...headers, "x-family-invite": env.FAMILY_INVITE_CODE },
+  body: signup,
+});
+if (!registered.ok)
+  throw Error("Signup failed " + registered.status + " " + (await registered.text()));
+const cookie = registered.headers
+  .getSetCookie()
+  .map((s) => s.split(";")[0])
+  .join("; ");
+assert.ok(cookie, "session issued");
+const authHeaders = { ...headers, cookie };
+const anonymous = await request("/api/family/channels");
+assert.equal(anonymous.status, 401);
+const invalidOrigin = await request("/api/family/threads", {
+  method: "POST",
+  headers: { ...authHeaders, origin: "https://example.test" },
+  body: JSON.stringify({ channel: "general", text: "denied" }),
+});
+assert.equal(invalidOrigin.status, 403);
+const channel = "smoke-" + randomUUID().slice(0, 8);
+const call = async (path, body) => {
+  const response = await request(path, {
+    headers: authHeaders,
+    ...(body ? { method: "POST", body: JSON.stringify(body) } : {}),
+  });
+  if (!response.ok) throw Error(path + " " + response.status + " " + (await response.text()));
+  return response.json();
+};
+const post = await call("/api/family/threads", { channel, text: "Smoke test only" });
+assert.ok(post.id);
+const thread = await call("/api/family/threads/" + post.id);
+assert.equal(thread.message.text, "Smoke test only");
+assert.ok(thread.message.author.includes("Smoke"));
+await call("/api/family/threads/" + post.id, { text: "Reply test" });
+assert.equal((await call("/api/family/threads/" + post.id)).replies.length, 1);
+const channels = await call("/api/family/channels");
+assert.ok(channels.channels.some((c) => c.path === channel));
+assert.equal((await call("/api/family/threads?channel=" + channel)).threads[0].replyCount, 1);
+const resource = await request("/.well-known/oauth-protected-resource/api/mcp");
+assert.equal(resource.status, 200, "protected resource discovery");
+const details = await resource.json();
+assert.equal(details.resource, origin + "/api/mcp");
+const issuer = new URL(details.authorization_servers[0]);
+const metadata = await fetch(
+  issuer.origin + "/.well-known/oauth-authorization-server" + issuer.pathname,
+);
+assert.equal(metadata.status, 200, "OAuth discovery");
+const withoutToken = await request("/api/mcp", {
+  method: "POST",
+  headers,
+  body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} }),
+});
+assert.equal(withoutToken.status, 401, "MCP requires OAuth");
+assert.ok(withoutToken.headers.get("www-authenticate")?.includes("resource_metadata"));
+console.log(
+  "PASS: invite-only signup, auth gate, origin check, channel, thread, reply, OAuth discovery, and unauthenticated MCP challenge.",
+);
+const {createHash,randomBytes}=await import("node:crypto");
+const meta=await metadata.json();
+const redirectUri="http://127.0.0.1:39876/callback";
+const registration=await fetch(meta.registration_endpoint,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({client_name:"Family Board smoke test",redirect_uris:[redirectUri],token_endpoint_auth_method:"none",grant_types:["authorization_code","refresh_token"],response_types:["code"],scope:"family:board offline_access"})});
+if(!registration.ok) throw Error("OAuth registration "+registration.status+" "+await registration.text());
+const client=await registration.json();
+const verifier=randomBytes(48).toString("base64url");
+const state=randomUUID();
+const authURL=new URL(meta.authorization_endpoint);
+authURL.search=new URLSearchParams({response_type:"code",client_id:client.client_id,redirect_uri:redirectUri,scope:"family:board offline_access",state,code_challenge:createHash("sha256").update(verifier).digest("base64url"),code_challenge_method:"S256",resource:details.resource});
+const authorization=await fetch(authURL,{headers:authHeaders,redirect:"manual"});
+const location=authorization.headers.get("location") || (await authorization.json().catch(()=>({}))).url;
+if(!location) throw Error("OAuth authorization "+authorization.status+" "+await authorization.text());
+const consent=new URL(location,origin);
+assert.equal(consent.pathname,"/consent");
+const consentPage=await fetch(consent,{headers:authHeaders});
+assert.equal(consentPage.status,200);
+assert.ok((await consentPage.text()).includes("Connect to Family Board"));
+const consentResponse=await request("/api/auth/oauth2/consent",{method:"POST",headers:authHeaders,body:JSON.stringify({accept:true,oauth_query:consent.search.slice(1)}),redirect:"manual"});
+let target=consentResponse.headers.get("location");
+if(!target){const result=await consentResponse.json();target=result.url||result.redirectURI||result.redirectUri;if(!target)throw Error("Unexpected consent result: "+JSON.stringify(Object.keys(result))+" "+consentResponse.status)}
+const callback=new URL(target,origin);assert.equal(callback.searchParams.get("state"),state);
+const code=callback.searchParams.get("code");assert.ok(code);
+const tokenResponse=await fetch(meta.token_endpoint,{method:"POST",headers:{"content-type":"application/x-www-form-urlencoded"},body:new URLSearchParams({grant_type:"authorization_code",client_id:client.client_id,code,code_verifier:verifier,redirect_uri:redirectUri,resource:details.resource})});
+if(!tokenResponse.ok)throw Error("Token response "+tokenResponse.status+" "+await tokenResponse.text());
+const token=await tokenResponse.json();assert.ok(token.access_token);
+const toolCall=async(method,params)=>{
+ const res=await request("/api/mcp",{method:"POST",headers:{"content-type":"application/json",accept:"application/json, text/event-stream",authorization:"Bearer "+token.access_token,"mcp-protocol-version":"2025-06-18"},body:JSON.stringify({jsonrpc:"2.0",id:1,method,params})});
+ const raw=await res.text();
+ if(!res.ok)throw Error("MCP "+method+" "+res.status+" "+raw);
+ const json=raw.startsWith("event:")?JSON.parse(raw.split("\n").find(line=>line.startsWith("data:")).slice(5)):JSON.parse(raw);
+ if(json.error)throw Error("MCP returned error "+JSON.stringify(json.error));
+ return json.result;
+};
+const init=await toolCall("initialize",{protocolVersion:"2025-06-18",capabilities:{},clientInfo:{name:"family-board-smoke",version:"1"}});
+assert.equal(init.serverInfo.name,"family-board");
+const tools=await toolCall("tools/list",{});assert.ok(tools.tools.some(t=>t.name==="list_channels"));
+const sent=await toolCall("tools/call",{name:"post_message",arguments:{channel,text:"Agent smoke test"}});
+assert.ok(sent.content?.[0]?.text);
+const listed=await call("/api/family/threads?channel="+channel);assert.ok(listed.threads.some(t=>t.text==="Agent smoke test"&&t.author.includes("dot")));
+console.log("PASS: OAuth registration, PKCE authorization, consent, token issuance, MCP initialize/tools/list, and real authenticated dot post.");

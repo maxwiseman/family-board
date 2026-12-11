@@ -1,0 +1,6 @@
+{
+  "extends": "@family-board/config/tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true
+  }
+}

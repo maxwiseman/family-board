@@ -1,0 +1,3 @@
+{
+  "extends": "@family-board/config/tsconfig.base.json"
+}
