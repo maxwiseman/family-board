@@ -24,7 +24,6 @@ import {
 } from "@family-board/ui/components/empty";
 import {
 	Field,
-	FieldDescription,
 	FieldError,
 	FieldLabel,
 } from "@family-board/ui/components/field";
@@ -55,12 +54,14 @@ import {
 	CircleAlert,
 	Hash,
 	ListTodo,
+	LockKeyhole,
 	RefreshCw,
 	Search,
 	SearchX,
+	Users,
 	X,
 } from "lucide-react";
-import { type FormEvent, useEffect, useMemo, useState } from "react";
+import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 
 import type { authClient } from "@/lib/auth-client";
 
@@ -71,6 +72,7 @@ import {
 	dayKey,
 	formatDay,
 	type Message,
+	type Person,
 	request,
 	type Thread,
 	useBoardQuery,
@@ -104,6 +106,7 @@ export default function Dashboard({
 		message: string;
 	}>();
 	const [channelDialogOpen, setChannelDialogOpen] = useState(false);
+	const [managing, setManaging] = useState<Channel | null>(null);
 	const [channelOrder, setChannelOrder] = useState<string[]>([]);
 
 	useEffect(() => {
@@ -112,7 +115,9 @@ export default function Dashboard({
 			if (raw) {
 				const parsed = JSON.parse(raw);
 				if (Array.isArray(parsed)) {
-					setChannelOrder(parsed.filter((v): v is string => typeof v === "string"));
+					setChannelOrder(
+						parsed.filter((v): v is string => typeof v === "string"),
+					);
 				}
 			}
 		} catch {
@@ -141,6 +146,35 @@ export default function Dashboard({
 			: null,
 		revision,
 	);
+
+	const channelInfo = channelQuery.data?.channels.find(
+		(item) => item.path === channel,
+	);
+	const channelName = channelInfo?.name ?? channel;
+	const channelLabels = useMemo(
+		() =>
+			Object.fromEntries(
+				(channelQuery.data?.channels ?? [])
+					.filter((c) => c.private)
+					.map((c) => [c.path, c.name ?? c.path]),
+			),
+		[channelQuery.data],
+	);
+	const previouslyVisible = useRef(new Set<string>());
+	useEffect(() => {
+		if (!channelQuery.data) return;
+		if (
+			channel.startsWith("private/") &&
+			previouslyVisible.current.has(channel) &&
+			!channelInfo
+		) {
+			setChannel("general");
+			setSelected(null);
+		}
+		previouslyVisible.current = new Set(
+			channelQuery.data.channels.map((item) => item.path),
+		);
+	}, [channel, channelQuery.data, channelInfo]);
 
 	const channelPaths = useMemo(() => {
 		const paths = Array.from(
@@ -247,6 +281,7 @@ export default function Dashboard({
 		<SidebarProvider className="h-dvh">
 			<AppSidebar
 				channels={channelPaths}
+				channelLabels={channelLabels}
 				activeChannel={channel}
 				view={view}
 				loading={channelQuery.loading}
@@ -310,10 +345,24 @@ export default function Dashboard({
 						) : (
 							<>
 								<h1 className="bg-muted flex min-w-0 items-center gap-1 rounded-full py-1.5 pr-3.5 pl-2.5 text-sm font-medium">
-									<Hash className="text-muted-foreground size-3.5 shrink-0" />
-									<span className="truncate">{channel}</span>
+									{channelInfo?.private ? (
+										<LockKeyhole className="size-3.5 shrink-0" />
+									) : (
+										<Hash className="text-muted-foreground size-3.5 shrink-0" />
+									)}
+									<span className="truncate">{channelName}</span>
 								</h1>
 								<div className="ml-auto flex items-center gap-1">
+									{channelInfo?.canManage && (
+										<Button
+											variant="ghost"
+											size="icon-sm"
+											aria-label="Manage channel access"
+											onClick={() => setManaging(channelInfo)}
+										>
+											<Users />
+										</Button>
+									)}
 									<InputGroup className="hidden w-52 sm:flex">
 										<InputGroupAddon>
 											<Search />
@@ -376,7 +425,7 @@ export default function Dashboard({
 						<>
 							<ChannelFeed
 								key={channel}
-								channel={channel}
+								channel={channelName}
 								messages={messages}
 								searching={!!search.trim()}
 								loading={threadQuery.loading}
@@ -387,8 +436,9 @@ export default function Dashboard({
 							/>
 							<Composer
 								key={`channel-${channel}`}
+								channel={channel}
 								autoFocus
-								placeholder={`Message #${channel}`}
+								placeholder={`Message #${channelName}`}
 								pending={pending}
 								error={
 									postError?.target === "channel"
@@ -459,6 +509,7 @@ export default function Dashboard({
 						{detailQuery.data && (
 							<Composer
 								key={`thread-${selected}`}
+								channel={detailQuery.data.message.channel}
 								autoFocus
 								placeholder="Reply…"
 								pending={pending}
@@ -475,10 +526,17 @@ export default function Dashboard({
 				open={channelDialogOpen}
 				onOpenChange={setChannelDialogOpen}
 				onCreate={(path) => {
+					refresh();
 					selectChannel(path);
 					setChannelDialogOpen(false);
 				}}
 			/>
+			{managing && (
+				<EditChannelAccess
+					channel={managing}
+					onClose={() => setManaging(null)}
+				/>
+			)}
 		</SidebarProvider>
 	);
 }
@@ -715,6 +773,50 @@ function ErrorAlert({
 	);
 }
 
+function ChannelMemberPicker({
+	ids,
+	onChange,
+}: {
+	ids: string[];
+	onChange: (ids: string[]) => void;
+}) {
+	const people = useBoardQuery<{ people: Person[] }>("/api/family/people", 0);
+	return (
+		<fieldset className="max-h-52 space-y-2 overflow-y-auto rounded border p-3">
+			<legend className="px-1 text-sm font-semibold">Family members</legend>
+			<p className="text-muted-foreground text-xs">
+				Their connected assistants get the same channel access.
+			</p>
+			{people.error && <p role="alert">{people.error}</p>}
+			{people.loading && <p>Loading members…</p>}
+			{people.data?.people
+				.filter((person) => !person.agent)
+				.map((person) => {
+					const id = person.id.replace(/^family:member:/, "");
+					return (
+						<label
+							key={id}
+							className="flex cursor-pointer items-center gap-2 text-sm"
+						>
+							<input
+								type="checkbox"
+								checked={ids.includes(id)}
+								onChange={(event) =>
+									onChange(
+										event.currentTarget.checked
+											? [...ids, id]
+											: ids.filter((value) => value !== id),
+									)
+								}
+							/>
+							{person.name}
+						</label>
+					);
+				})}
+		</fieldset>
+	);
+}
+
 function NewChannelDialog({
 	open,
 	onOpenChange,
@@ -725,72 +827,190 @@ function NewChannelDialog({
 	onCreate: (path: string) => void;
 }) {
 	const [name, setName] = useState("");
+	const [restricted, setRestricted] = useState(false);
+	const [ids, setIds] = useState<string[]>([]);
 	const [error, setError] = useState<string>();
-
-	function submit(event: FormEvent) {
+	const [pending, setPending] = useState(false);
+	function close() {
+		if (pending) return;
+		onOpenChange(false);
+		setError(undefined);
+		setRestricted(false);
+		setIds([]);
+	}
+	async function submit(event: FormEvent) {
 		event.preventDefault();
-		const path = name.trim();
-		if (!/^[a-z0-9]+(?:[-/][a-z0-9]+)*$/.test(path) || path.length > 80) {
-			setError("Use lowercase letters and numbers, with dashes or slashes.");
+		const label = name.trim();
+		if (!restricted) {
+			if (
+				!/^[a-z0-9]+(?:[-/][a-z0-9]+)*$/.test(label) ||
+				label.length > 80 ||
+				label === "private" ||
+				label.startsWith("private/")
+			) {
+				setError(
+					"Use lowercase letters and numbers, with dashes or slashes. The private prefix is reserved.",
+				);
+				return;
+			}
+			setName("");
+			onCreate(label);
 			return;
 		}
-		setName("");
-		setError(undefined);
-		onCreate(path);
+		setPending(true);
+		try {
+			const result = await request<Channel>("/api/family/channels", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ name: label, memberIds: ids }),
+			});
+			setName("");
+			setRestricted(false);
+			setIds([]);
+			onCreate(result.path);
+		} catch (e) {
+			setError(e instanceof Error ? e.message : "Couldn’t create channel.");
+		} finally {
+			setPending(false);
+		}
 	}
-
 	return (
 		<Dialog
 			open={open}
 			onOpenChange={(next) => {
-				onOpenChange(next);
-				if (!next) setError(undefined);
+				if (!next) close();
 			}}
 		>
 			<DialogContent className="sm:max-w-md">
-				<form onSubmit={submit} className="flex flex-col gap-6">
+				<form onSubmit={submit} className="flex flex-col gap-4">
 					<DialogHeader>
 						<DialogTitle>Create a channel</DialogTitle>
 						<DialogDescription>
-							The channel shows up for everyone once you post the first message.
+							{restricted
+								? "Only you, the members you choose, and their connected assistants can access it."
+								: "This appears for everyone after you post the first message."}
 						</DialogDescription>
 					</DialogHeader>
 					<Field data-invalid={!!error || undefined}>
 						<FieldLabel htmlFor="new-channel-name">Name</FieldLabel>
 						<InputGroup>
-							<InputGroupAddon>
-								<Hash />
-							</InputGroupAddon>
 							<InputGroupInput
 								id="new-channel-name"
 								autoFocus
 								placeholder="weekend-plans"
 								value={name}
-								aria-invalid={!!error || undefined}
+								maxLength={restricted ? 56 : 80}
 								onChange={(event) => {
 									setName(event.target.value);
 									setError(undefined);
 								}}
 							/>
 						</InputGroup>
-						{error ? (
-							<FieldError>{error}</FieldError>
-						) : (
-							<FieldDescription>
-								Lowercase, with dashes or slashes.
-							</FieldDescription>
-						)}
+						{error && <FieldError>{error}</FieldError>}
 					</Field>
+					<label className="flex items-center gap-2 text-sm">
+						<input
+							type="checkbox"
+							checked={restricted}
+							onChange={(event) => {
+								setRestricted(event.target.checked);
+								setError(undefined);
+							}}
+						/>{" "}
+						Private channel
+					</label>
+					{restricted && <ChannelMemberPicker ids={ids} onChange={setIds} />}
 					<DialogFooter>
 						<Button
 							type="button"
 							variant="outline"
-							onClick={() => onOpenChange(false)}
+							disabled={pending}
+							onClick={close}
 						>
 							Cancel
 						</Button>
-						<Button type="submit" disabled={!name.trim()}>
+						<Button type="submit" disabled={pending || !name.trim()}>
 							Create
+						</Button>
+					</DialogFooter>
+				</form>
+			</DialogContent>
+		</Dialog>
+	);
+}
+
+function EditChannelAccess({
+	channel,
+	onClose,
+}: {
+	channel: Channel;
+	onClose: () => void;
+}) {
+	const [ids, setIds] = useState<string[] | null>(null);
+	const [error, setError] = useState<string>();
+	const [pending, setPending] = useState(false);
+	useEffect(() => {
+		let current = true;
+		request<{ memberIds: string[] }>(
+			`/api/family/channels?members=${encodeURIComponent(channel.path)}`,
+		)
+			.then((result) => {
+				if (current) setIds(result.memberIds);
+			})
+			.catch((e: unknown) => {
+				if (current)
+					setError(e instanceof Error ? e.message : "Couldn’t load access.");
+			});
+		return () => {
+			current = false;
+		};
+	}, [channel.path]);
+	async function submit(event: FormEvent) {
+		event.preventDefault();
+		if (!ids) return;
+		setPending(true);
+		try {
+			await request("/api/family/channels", {
+				method: "PATCH",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ path: channel.path, memberIds: ids }),
+			});
+			onClose();
+		} catch (e) {
+			setError(e instanceof Error ? e.message : "Couldn’t save access.");
+		} finally {
+			setPending(false);
+		}
+	}
+	return (
+		<Dialog
+			open
+			onOpenChange={(next) => {
+				if (!next && !pending) onClose();
+			}}
+		>
+			<DialogContent className="sm:max-w-md">
+				<form className="flex flex-col gap-4" onSubmit={submit}>
+					<DialogHeader>
+						<DialogTitle>Access to {channel.name}</DialogTitle>
+						<DialogDescription>
+							You keep access as the owner. Removing a member also removes
+							access for their assistants.
+						</DialogDescription>
+					</DialogHeader>
+					{error && <p role="alert">{error}</p>}
+					{ids && <ChannelMemberPicker ids={ids} onChange={setIds} />}
+					<DialogFooter>
+						<Button
+							type="button"
+							variant="outline"
+							disabled={pending}
+							onClick={onClose}
+						>
+							Cancel
+						</Button>
+						<Button type="submit" disabled={pending || !ids}>
+							Save access
 						</Button>
 					</DialogFooter>
 				</form>

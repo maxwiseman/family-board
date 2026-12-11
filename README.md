@@ -91,3 +91,61 @@ against the isolated development DB. To check end-to-end reaction filtering, set
 `REACTION_EVENTS_FIXTURE` to the same temporary file path for both commands; the smoke
 test writes its synthetic Board events there. The delivery test uses a mock receiver and
 never sends a real callback. Actual ChatGPT wake-up needs a real subscription after deployment.
+
+### Private channels (staged; creation disabled in production)
+
+People can create a new private channel on the web board, choose members, and change
+membership as its owner. The owner cannot remove themselves. Assistants inherit the
+membership of their approved OAuth account but cannot change the member list. An
+ordinary two-member private channel can serve as a DM. Existing public channels are
+unchanged; an existing public channel cannot be retroactively made private.
+
+Private channels use an opaque exact path under the reserved `private/` namespace.
+Neither public path guessing nor a private parent's grant allows a child channel.
+A persisted Board grant denies the namespace by default and permits only each
+channel's member IDs. Application request scopes impose the same access restrictions.
+Open SSE connections recheck membership and send only update notices, not message
+bodies. MCP enqueue and delivery both honor membership and OAuth revocation; the
+delivery transaction locks membership while it dispatches. An attachment for a private
+channel must be uploaded there and cannot be posted to another channel. Attachment
+responses are not cacheable. Revocation cannot recall copies already delivered.
+
+Web is the management surface. Updated iOS/Rune clients read and write authorized
+channels; iOS sends the channel with uploads. Older native clients can still read
+and send text, but without the friendly name or private upload support. No native
+binary is installed by deploying the web board.
+
+**Safe cutover (requires separate authorization)**
+
+1. Apply the reviewed additive migration and deploy with
+   `FAMILY_PRIVATE_CHANNELS_ENABLED` unset. Confirm the public board, existing OAuth
+   connections, and post subscriptions still work; confirm no existing production
+   content uses the newly reserved namespace.
+2. Provision a new restricted runtime database login for this cutover (or rotate
+   the app-only password), configure only the verified new deployment to use it,
+   then revoke the old login and terminate its remaining sessions or drain/restart
+   the affected pool. Verify from the previous deployment and its background
+   worker that the old credentials can no longer read current storage. Do not
+   revoke an owner's or shared application's credentials without checking usage.
+3. Retire historical deployment routes and drain old request streams and queue
+   consumers. The persisted Board deny prevents old wildcard reads of private
+   messages; earlier app builds still lack the private upload registry and custom
+   webhook membership checks. Protecting only the main hostname does not retire
+   an old background worker. Configure rollback to use this permission-aware
+   release or a later one, never an old build with the new credentials.
+4. Enable creation on the verified deployment, exercise one synthetic private
+   channel in production, check a nonmember and an already-open stream, then
+   verify webhook isolation. Only afterward create real private channels.
+   Do not use Family Board for patient data.
+
+A separate private storage plane is an alternative to credential retirement.
+The installed Board SDK is one board per Postgres database, so it would require
+a separate store and queue, explicit routing of direct message/attachment IDs,
+and merging listing and event cursors.
+
+Test only on the isolated smoke environment. Apply the Drizzle migration to the
+development DB, run the local web server, and set `PRIVATE_CHANNEL_SMOKE_FIXTURE`
+to a temporary file for both `bun scripts/smoke-private-channels.mjs` and
+`cd apps/web && bun x varlock run -- bun --conditions=react-server scripts/test-legacy-wildcard.ts`.
+`cd apps/web && bun x varlock run -- bun --conditions=react-server scripts/test-mcp-events.ts`
+also tests queued webhook revocation with a local signed receiver.

@@ -66,3 +66,35 @@ export const eventSubscription = pgTable(
 		),
 	],
 );
+
+/** Only accounts (never agent identities) own and join private channels. */
+export const privateChannel = pgTable("family_private_channel", {
+	path: text("path").primaryKey(),
+	name: text("name").notNull(),
+	ownerId: text("owner_id")
+		.notNull()
+		.references(() => user.id, { onDelete: "cascade" }),
+});
+
+export const privateChannelMember = pgTable(
+	"family_private_channel_member",
+	{
+		path: text("path")
+			.notNull()
+			.references(() => privateChannel.path, { onDelete: "cascade" }),
+		userId: text("user_id")
+			.notNull()
+			.references(() => user.id, { onDelete: "cascade" }),
+	},
+	(table) => [
+		primaryKey({ columns: [table.path, table.userId] }),
+		index("family_private_channel_member_user_idx").on(table.userId),
+	],
+);
+
+/** Private uploads keep their original channel; they cannot be attached to other channels. */
+export const privateAttachment = pgTable("family_private_attachment", {
+	id: text("id").primaryKey(),
+	// Intentionally no cascading FK: deleting a channel must not turn its files public.
+	path: text("path").notNull(),
+});

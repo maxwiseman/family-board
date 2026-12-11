@@ -85,13 +85,13 @@ private struct ChannelRow: View {
     var body: some View {
         let last = store.feed(channel.path).value?.last
         HStack(spacing: 12) {
-            Image(systemName: "number")
+            Image(systemName: channel.isPrivate == true ? "lock" : "number")
                 .font(.body.weight(.semibold))
                 .foregroundStyle(.secondary)
                 .frame(width: 36, height: 36)
                 .background(.fill.tertiary, in: .rect(cornerRadius: 10))
             VStack(alignment: .leading, spacing: 2) {
-                Text(channel.path).font(.body.weight(.semibold))
+                Text(channel.displayName).font(.body.weight(.semibold))
                 if let last {
                     Text("\(last.senderName): \(Mentions.attributed(last.text, mentions: last.mentions, tint: .secondary))")
                         .font(.subheadline)

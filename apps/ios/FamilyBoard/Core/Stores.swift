@@ -169,8 +169,8 @@ final class BoardStore {
         await refreshFeed
     }
 
-    func upload(_ data: Data, name: String, type: String) async throws -> MessageAttachment {
-        try await service.upload(data: data, name: name, type: type)
+    func upload(_ data: Data, name: String, type: String, channel: String) async throws -> MessageAttachment {
+        try await service.upload(data: data, name: name, type: type, channel: channel)
     }
 
     func createTask(channel: String, text: String) async throws {

@@ -29,12 +29,14 @@ import { MentionSuggestions, useMentions } from "./mentions";
 
 export function Composer({
 	placeholder,
+	channel,
 	pending,
 	error,
 	autoFocus = false,
 	onPost,
 }: {
 	placeholder: string;
+	channel: string;
 	pending: boolean;
 	error?: string;
 	autoFocus?: boolean;
@@ -82,7 +84,7 @@ export function Composer({
 		setFiles((current) => [...current, ...added]);
 		for (const item of added) {
 			if (item.state !== "uploading") continue;
-			uploadFile(item.file).then(
+			uploadFile(item.file, channel).then(
 				(attachment) =>
 					setFiles((current) =>
 						current.map((f) =>

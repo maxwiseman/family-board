@@ -1,4 +1,5 @@
 import { familyBoard } from "@/lib/family-board";
+import { scopedEvents } from "@/lib/scoped-events";
 import { auth } from "@/services";
 
 // The board closes its stream at ~280s; the browser's EventSource reconnects and resumes
@@ -15,7 +16,7 @@ export async function GET(request: Request) {
 	if (!upstream.ok || !upstream.body) {
 		return new Response("Live updates unavailable", { status: 502 });
 	}
-	return new Response(upstream.body, {
+	return new Response(scopedEvents(upstream.body, session.user.id), {
 		headers: {
 			"content-type": "text/event-stream; charset=utf-8",
 			"cache-control": "no-cache, no-transform",

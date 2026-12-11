@@ -65,7 +65,12 @@ export type TaskInfo = {
 	result: string | null;
 	reason: string | null;
 };
-export type Channel = { path: string };
+export type Channel = {
+	path: string;
+	name?: string;
+	private?: boolean;
+	canManage?: boolean;
+};
 /** Someone who can be @mentioned: a family member, or one of their agents. */
 export type Person = {
 	/** Board actor ID; `@[id]` mentions them exactly. */
@@ -173,17 +178,15 @@ export function useBoardQuery<T>(path: string | null, revision: number) {
 				if (!controller.signal.aborted) setState({ path: queryPath, data });
 			} catch (error) {
 				if (!controller.signal.aborted) {
-					setState((previous) => ({
+					cache.delete(queryPath);
+					setState({
 						path: queryPath,
-						data:
-							previous?.path === queryPath
-								? previous.data
-								: (cache.get(queryPath)?.data as T | undefined),
+						data: undefined,
 						error:
 							error instanceof Error
 								? error.message
 								: "Couldn't load the board.",
-					}));
+					});
 				}
 			} finally {
 				inFlight = false;
@@ -203,7 +206,13 @@ export function useBoardQuery<T>(path: string | null, revision: number) {
 		const subscriber = { path: queryPath, reload: () => void load() };
 		subscribers.add(subscriber);
 		const timer = window.setInterval(() => {
-			if (!liveConnected) refresh();
+			if (
+				!liveConnected ||
+				queryPath === "/api/family/channels" ||
+				queryPath.startsWith("/api/family/threads") ||
+				queryPath.startsWith("/api/family/tasks")
+			)
+				refresh();
 		}, 15_000);
 		window.addEventListener("focus", refresh);
 		document.addEventListener("visibilitychange", refresh);

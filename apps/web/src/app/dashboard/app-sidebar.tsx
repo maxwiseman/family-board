@@ -51,6 +51,7 @@ import {
 	Hash,
 	House,
 	ListTodo,
+	LockKeyhole,
 	LogOut,
 	Plug,
 	Plus,
@@ -72,6 +73,7 @@ type SidebarUser = { name: string; email: string; image?: string | null };
 
 export function AppSidebar({
 	channels,
+	channelLabels,
 	activeChannel,
 	view,
 	loading,
@@ -88,6 +90,7 @@ export function AppSidebar({
 	onRetry,
 }: {
 	channels: string[];
+	channelLabels: Record<string, string>;
 	activeChannel: string;
 	view: "board" | "tasks" | "settings";
 	live: LiveStatus;
@@ -177,6 +180,7 @@ export function AppSidebar({
 									<DraggableChannelItem
 										key={path}
 										path={path}
+										label={channelLabels[path]}
 										active={view === "board" && activeChannel === path}
 										disabled={disabled}
 										dragging={draggingChannel === path}
@@ -206,9 +210,11 @@ export function AppSidebar({
 							</SidebarMenu>
 							<DragOverlay dropAnimation={null}>
 								{draggingChannel ? (
-									<div className="bg-sidebar-accent text-sidebar-accent-foreground flex h-8 items-center gap-2 rounded-md px-2 text-sm font-medium shadow-md ring-1 ring-sidebar-border">
+									<div className="bg-sidebar-accent text-sidebar-accent-foreground ring-sidebar-border flex h-8 items-center gap-2 rounded-md px-2 text-sm font-medium shadow-md ring-1">
 										<Hash className="size-4 shrink-0 opacity-70" />
-										<span className="truncate">{draggingChannel}</span>
+										<span className="truncate">
+											{channelLabels[draggingChannel] ?? draggingChannel}
+										</span>
 									</div>
 								) : null}
 							</DragOverlay>
@@ -365,12 +371,14 @@ function UserMenu({
 
 function DraggableChannelItem({
 	path,
+	label,
 	active,
 	disabled,
 	dragging,
 	onSelect,
 }: {
 	path: string;
+	label?: string;
 	active: boolean;
 	disabled: boolean;
 	dragging: boolean;
@@ -414,8 +422,8 @@ function DraggableChannelItem({
 				{...listeners}
 				{...attributes}
 			>
-				<Hash />
-				<span>{path}</span>
+				{label ? <LockKeyhole /> : <Hash />}
+				<span>{label ?? path}</span>
 			</SidebarMenuButton>
 		</SidebarMenuItem>
 	);

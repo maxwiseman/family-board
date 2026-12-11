@@ -4,6 +4,7 @@ import SwiftUI
 /// The Liquid Glass message bar: attach, type (with @mention suggestions), send.
 struct Composer: View {
     @Environment(BoardStore.self) private var store
+    let channel: String
     let placeholder: String
     let send: (String, [MessageAttachment]) async throws -> Void
 
@@ -165,7 +166,7 @@ struct Composer: View {
                     error = "Photos can be up to 4 MB."
                     return
                 }
-                attachments.append(try await store.upload(data, name: "photo.\(ext)", type: type))
+                attachments.append(try await store.upload(data, name: "photo.\(ext)", type: type, channel: channel))
             } catch {
                 self.error = error.localizedDescription
             }

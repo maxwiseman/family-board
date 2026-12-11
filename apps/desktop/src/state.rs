@@ -192,6 +192,7 @@ impl AppState {
             avatar_inflight: HashSet::new(),
             channels: vec![Channel {
                 path: "general".into(),
+                ..Channel::default()
             }],
             feeds: HashMap::new(),
             threads: HashMap::new(),
@@ -839,7 +840,7 @@ impl AppState {
                     .collect();
                 if !name.is_empty() {
                     if !self.channels.iter().any(|c| c.path == name) {
-                        self.channels.push(Channel { path: name.clone() });
+                        self.channels.push(Channel { path: name.clone(), ..Channel::default() });
                     }
                     self.select_channel(name);
                 }
@@ -1195,6 +1196,7 @@ impl AppState {
                             0,
                             Channel {
                                 path: "general".into(),
+                                ..Channel::default()
                             },
                         );
                     }

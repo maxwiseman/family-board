@@ -763,7 +763,7 @@ pub fn mock_bundle() -> MockBundle {
         },
         channels: ["general", "weekend-plans", "school"]
             .into_iter()
-            .map(|p| Channel { path: p.into() })
+            .map(|p| Channel { path: p.into(), ..Channel::default() })
             .collect(),
         feeds,
         threads,

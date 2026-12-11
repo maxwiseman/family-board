@@ -7,11 +7,12 @@ struct ChannelView: View {
     @Binding var path: [Route]
 
     var body: some View {
+        let title = store.channels.value?.first(where: { $0.path == channel })?.displayName ?? channel
         let feed = store.feed(channel)
         let messages = feed.value ?? []
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
-                ChannelIntro(channel: channel)
+                ChannelIntro(channel: title)
                 ForEach(Array(messages.enumerated()), id: \.element.id) { index, message in
                     let previous = index > 0 ? messages[index - 1] : nil
                     if previous == nil || !Calendar.current.isDate(previous!.date, inSameDayAs: message.date) {
@@ -39,11 +40,11 @@ struct ChannelView: View {
             }
         }
         .safeAreaBar(edge: .bottom) {
-            Composer(placeholder: "Message #\(channel)") { text, attachments in
+            Composer(channel: channel, placeholder: "Message #\(title)") { text, attachments in
                 try await store.send(text, channel: channel, attachments: attachments)
             }
         }
-        .navigationTitle("#\(channel)")
+        .navigationTitle("#\(title)")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)
         .toolbar {

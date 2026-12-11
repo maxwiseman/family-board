@@ -61,7 +61,7 @@ struct ThreadView: View {
             }
         }
         .safeAreaBar(edge: .bottom) {
-            Composer(placeholder: "Reply in thread") { text, attachments in
+            Composer(channel: channel, placeholder: "Reply in thread") { text, attachments in
                 try await store.send(text, channel: channel, thread: threadID, attachments: attachments)
             }
         }

@@ -5,7 +5,15 @@ import Foundation
 
 nonisolated struct Channel: Codable, Hashable, Sendable, Identifiable {
     let path: String
+    var name: String? = nil
+    var isPrivate: Bool? = nil
+    var displayName: String { name ?? path }
     var id: String { path }
+
+    enum CodingKeys: String, CodingKey {
+        case path, name
+        case isPrivate = "private"
+    }
 }
 
 nonisolated struct MessageAttachment: Codable, Hashable, Sendable, Identifiable {

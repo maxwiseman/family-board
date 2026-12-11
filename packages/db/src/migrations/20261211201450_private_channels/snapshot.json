@@ -1,0 +1,421 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "92423553-3e17-43ad-9647-15213cc71770",
+  "prevIds": [
+    "722f48c5-9e6a-43e9-b9ad-ff24abd58292"
+  ],
+  "footprints": [
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "family_private_attachment"
+      ],
+      "writes": [
+        "s|tbl|public.family_private_attachment",
+        "n|tbl|public.family_private_attachment",
+        "e|tbl|public.family_private_attachment",
+        "n|rel|public.family_private_attachment",
+        "n|type|public.family_private_attachment",
+        "n|rel|public.family_private_attachment_pkey"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "family_private_channel"
+      ],
+      "writes": [
+        "s|tbl|public.family_private_channel",
+        "n|tbl|public.family_private_channel",
+        "e|tbl|public.family_private_channel",
+        "n|rel|public.family_private_channel",
+        "n|type|public.family_private_channel",
+        "n|rel|public.family_private_channel_pkey"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "family_private_channel_member"
+      ],
+      "writes": [
+        "s|tbl|public.family_private_channel_member",
+        "n|tbl|public.family_private_channel_member",
+        "e|tbl|public.family_private_channel_member",
+        "n|rel|public.family_private_channel_member",
+        "n|type|public.family_private_channel_member",
+        "n|rel|public.family_private_channel_member_pkey"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "family_private_channel_member",
+        "family_private_channel_member_user_idx"
+      ],
+      "writes": [
+        "s|idx|public.family_private_channel_member_user_idx",
+        "n|idx|public.family_private_channel_member_user_idx",
+        "e|idx|public.family_private_channel_member_user_idx",
+        "n|rel|public.family_private_channel_member_user_idx"
+      ],
+      "reads": [
+        "n|tbl|public.family_private_channel_member",
+        "n|sch|public",
+        "n|col|public.family_private_channel_member.user_id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "family_private_channel"
+      ],
+      "writes": [
+        "s|fk|public.family_private_channel.family_private_channel_owner_id_user_id_fkey",
+        "n|fk|public.family_private_channel.family_private_channel_owner_id_user_id_fkey",
+        "e|fk|public.family_private_channel.family_private_channel_owner_id_user_id_fkey",
+        "n|con|public.family_private_channel.family_private_channel_owner_id_user_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.family_private_channel",
+        "n|sch|public",
+        "n|tbl|public.user",
+        "n|sch|public",
+        "n|col|public.family_private_channel.owner_id",
+        "n|col|public.user.id",
+        "e|uniqueness|public.user.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "family_private_channel_member"
+      ],
+      "writes": [
+        "s|fk|public.family_private_channel_member.family_private_channel_member_lk5WEx6rnB6s_fkey",
+        "n|fk|public.family_private_channel_member.family_private_channel_member_lk5WEx6rnB6s_fkey",
+        "e|fk|public.family_private_channel_member.family_private_channel_member_lk5WEx6rnB6s_fkey",
+        "n|con|public.family_private_channel_member.family_private_channel_member_lk5WEx6rnB6s_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.family_private_channel_member",
+        "n|sch|public",
+        "n|tbl|public.family_private_channel",
+        "n|sch|public",
+        "n|col|public.family_private_channel_member.path",
+        "n|col|public.family_private_channel.path",
+        "e|uniqueness|public.family_private_channel.path"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "family_private_channel_member"
+      ],
+      "writes": [
+        "s|fk|public.family_private_channel_member.family_private_channel_member_user_id_user_id_fkey",
+        "n|fk|public.family_private_channel_member.family_private_channel_member_user_id_user_id_fkey",
+        "e|fk|public.family_private_channel_member.family_private_channel_member_user_id_user_id_fkey",
+        "n|con|public.family_private_channel_member.family_private_channel_member_user_id_user_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.family_private_channel_member",
+        "n|sch|public",
+        "n|tbl|public.user",
+        "n|sch|public",
+        "n|col|public.family_private_channel_member.user_id",
+        "n|col|public.user.id",
+        "e|uniqueness|public.user.id"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "family_private_attachment",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "family_private_channel",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "family_private_channel_member",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "family_private_attachment",
+        "name": "id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "family_private_attachment",
+        "name": "path",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "family_private_channel",
+        "name": "path",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "family_private_channel",
+        "name": "name",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "family_private_channel",
+        "name": "owner_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "family_private_channel_member",
+        "name": "path",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "family_private_channel_member",
+        "name": "user_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "family_private_channel_member",
+        "name": "family_private_channel_member_user_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "user_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "family_private_channel",
+        "name": "family_private_channel_owner_id_user_id_fkey",
+        "nameExplicit": false,
+        "columns": [
+          "owner_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "user",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "family_private_channel_member",
+        "name": "family_private_channel_member_lk5WEx6rnB6s_fkey",
+        "nameExplicit": false,
+        "columns": [
+          "path"
+        ],
+        "schemaTo": "public",
+        "tableTo": "family_private_channel",
+        "columnsTo": [
+          "path"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "family_private_channel_member",
+        "name": "family_private_channel_member_user_id_user_id_fkey",
+        "nameExplicit": false,
+        "columns": [
+          "user_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "user",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "family_private_channel_member",
+        "name": "family_private_channel_member_pkey",
+        "columns": [
+          "path",
+          "user_id"
+        ],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "family_private_attachment",
+        "name": "family_private_attachment_pkey",
+        "columns": [
+          "id"
+        ],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "family_private_channel",
+        "name": "family_private_channel_pkey",
+        "columns": [
+          "path"
+        ],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    }
+  ]
+}

@@ -29,6 +29,16 @@ import {
 } from "./agent-color";
 import { localBlob } from "./local-blob";
 import { enqueueBoardEvent } from "./mcp-events";
+import {
+	attachmentChannel,
+	boardScope,
+	ChannelAccessError,
+	canReadChannel,
+	isPrivatePath,
+	privateChannelsFor,
+	registerPrivateAttachment,
+	requireAttachmentsInChannel,
+} from "./private-channels";
 import { reactionFromKey, reactionKey } from "./reaction-encoding";
 import type { Reaction } from "./reactions";
 
@@ -145,7 +155,7 @@ export class BoardRequestError extends Error {
 }
 
 // Only server-authenticated callers reach this dispatcher; no caller-supplied identity is accepted.
-function send(caller: Identity, path: string, init: RequestInit = {}) {
+async function send(caller: Identity, path: string, init: RequestInit = {}) {
 	const headers = new Headers(init.headers);
 	// Each signed-in family member's agent is a separate actor under their own identity.
 	if (caller.agent) headers.set("x-board-profile", caller.agent);
@@ -153,7 +163,10 @@ function send(caller: Identity, path: string, init: RequestInit = {}) {
 	// Agents act for their person but never manage.
 	headers.set(
 		"x-board-can",
-		caller.agent ? "*=read,post,react,label" : "*=read,post,react,label,manage",
+		boardScope(
+			await privateChannelsFor(caller.member.id),
+			caller.agent !== null,
+		),
 	);
 	const request = new Request(base + path, { ...init, headers });
 	return identity.run(caller, () => boardServer.fetch(request));
@@ -492,8 +505,21 @@ export const familyBoard = (
 	const caller = { member, agent };
 	return {
 		async channels() {
-			const data = await call<ChannelsPage>(caller, "/channels?limit=500");
-			return { channels: data.channels.map(({ path }) => ({ path })) };
+			const [data, privateChannels] = await Promise.all([
+				call<ChannelsPage>(caller, "/channels?limit=500"),
+				privateChannelsFor(member.id),
+			]);
+			return {
+				channels: [
+					...data.channels
+						.filter(({ path }) => !isPrivatePath(path))
+						.map(({ path }) => ({ path })),
+					...privateChannels.map((c) => ({
+						...c,
+						canManage: !agent && c.canManage,
+					})),
+				],
+			};
 		},
 		async threads(channel: string) {
 			const [data, dir] = await Promise.all([
@@ -525,17 +551,29 @@ export const familyBoard = (
 				replies: data.replies.map((reply) => message(reply, dir, caller)),
 			};
 		},
-		async post(channel: string, text: string, attachments?: string[]) {
+		async post(rawChannel: string, text: string, attachments?: string[]) {
+			const channel = channelSchema.parse(rawChannel);
+			const body = content(text, attachments);
+			await requireAttachmentsInChannel(body.attachments, channel);
 			const data = await call<{ message: MessageView }>(caller, "/messages", {
-				channel: channelSchema.parse(channel),
-				...content(text, attachments),
+				channel,
+				...body,
 			});
 			return { id: data.message.id };
 		},
 		async reply(id: string, text: string, attachments?: string[]) {
+			const re = idSchema.parse(id);
+			const body = content(text, attachments);
+			if (body.attachments.length) {
+				const { message } = await call<ThreadView>(
+					caller,
+					"/messages/" + encodeURIComponent(re) + "?limit=1",
+				);
+				await requireAttachmentsInChannel(body.attachments, message.channel);
+			}
 			const data = await call<{ message: MessageView }>(caller, "/messages", {
-				re: idSchema.parse(id),
-				...content(text, attachments),
+				re,
+				...body,
 			});
 			return { id: data.message.id };
 		},
@@ -599,7 +637,15 @@ export const familyBoard = (
 			return { people: list };
 		},
 		/** Stores a file on the board; post its ID in `attachments` to share it. */
-		async upload(file: { data: ArrayBuffer; name: string; type: string }) {
+		async upload(file: {
+			data: ArrayBuffer;
+			name: string;
+			type: string;
+			channel?: string;
+		}) {
+			const channel = channelSchema.parse(file.channel ?? "general");
+			if (!(await canReadChannel(member.id, channel)))
+				throw new ChannelAccessError(404, "Channel not found.");
 			if (file.data.byteLength === 0)
 				throw new BoardRequestError(400, "That file is empty.");
 			if (file.data.byteLength > MAX_UPLOAD_BYTES) {
@@ -618,10 +664,16 @@ export const familyBoard = (
 				},
 				body: file.data,
 			});
+			if (isPrivatePath(channel))
+				await registerPrivateAttachment(data.attachment.id, channel);
 			return data.attachment;
 		},
 		/** The board's response for an attachment, headers and all, or an error status. */
-		download(id: string) {
+		async download(rawId: string) {
+			const id = idSchema.parse(rawId);
+			const channel = await attachmentChannel(id);
+			if (channel && !(await canReadChannel(member.id, channel)))
+				return new Response("Not found", { status: 404 });
 			return send(
 				caller,
 				"/attachments/" + encodeURIComponent(idSchema.parse(id)),
@@ -647,10 +699,13 @@ export const familyBoard = (
 			};
 		},
 		/** Starts a new thread as a task. */
-		async createTask(channel: string, text: string, attachments?: string[]) {
+		async createTask(rawChannel: string, text: string, attachments?: string[]) {
+			const channel = channelSchema.parse(rawChannel);
+			const body = content(text, attachments);
+			await requireAttachmentsInChannel(body.attachments, channel);
 			const data = await call<TaskAnswer>(caller, "/tasks", {
-				channel: channelSchema.parse(channel),
-				...content(text, attachments),
+				channel,
+				...body,
 			});
 			return { id: data.task.id };
 		},
@@ -773,7 +828,7 @@ export function api(
 				headers: { "cache-control": "no-store" },
 			});
 		} catch (e) {
-			if (e instanceof BoardRequestError)
+			if (e instanceof BoardRequestError || e instanceof ChannelAccessError)
 				return Response.json({ error: e.message }, { status: e.status });
 			if (e instanceof z.ZodError || e instanceof SyntaxError)
 				return Response.json({ error: "Invalid request" }, { status: 400 });

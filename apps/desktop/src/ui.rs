@@ -411,7 +411,7 @@ fn sidebar_view(s: &AppState, has_traffic_lights: bool, th: &BoardTheme, kit: &K
                 icon(&HASH, 15.0).color(if active { th.sidebar_fg } else { th.muted_fg }),
             )
             .child(
-                text(ch.path.clone())
+                text(ch.display_name().to_owned())
                     .font(if active { kit.ty.ui_medium } else { kit.ty.ui })
                     .color(if active { th.sidebar_fg } else { th.muted_fg })
                     .truncate()

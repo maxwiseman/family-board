@@ -1,9 +1,18 @@
 use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Channel {
     pub path: String,
+    pub name: Option<String>,
+    #[serde(rename = "private")]
+    pub is_private: Option<bool>,
+}
+
+impl Channel {
+    pub fn display_name(&self) -> &str {
+        self.name.as_deref().unwrap_or(&self.path)
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

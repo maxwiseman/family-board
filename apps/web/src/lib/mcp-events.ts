@@ -21,6 +21,7 @@ import {
 	signedBody,
 } from "./event-webhook";
 
+import { canReadChannel } from "./private-channels";
 import { reactionFromKey } from "./reaction-encoding";
 
 const postedName = "messageboard.message.posted";
@@ -86,7 +87,6 @@ async function authorized(
 		 LIMIT 1`,
 		[userId, clientId],
 	);
-	// All authenticated family members may read every board channel; filters can only narrow it.
 	return result.rowCount === 1;
 }
 
@@ -422,7 +422,11 @@ export async function enqueueBoardEvent(
 		 WHERE name=$1 AND active_since<=$2 AND expires_at>now()
 		   AND callback IS NOT NULL AND secret IS NOT NULL
 		   AND (args->>'channel' IS NULL OR args->>'channel'=$3)
-		   AND ($4::text IS NULL OR args->>'message_id'=$4)`,
+		   AND ($4::text IS NULL OR args->>'message_id'=$4)
+		   AND ($3 <> 'private' AND $3 NOT LIKE 'private/%' OR EXISTS (
+		     SELECT 1 FROM family_private_channel_member m
+		     WHERE m.path=$3 AND m.user_id=family_event_subscription.user_id
+		   ))`,
 		[
 			occurrence.name,
 			occurrence.timestamp,
@@ -472,6 +476,17 @@ export async function deliverBoardEvent(
 			]);
 			return;
 		}
+		// Lock this user's membership through the bounded delivery. A revocation waits
+		// for any send that already started; queued deliveries then fail closed.
+		if (
+			!(await canReadChannel(
+				row.user_id,
+				occurrence.data.channel_id,
+				client,
+				true,
+			))
+		)
+			return;
 		await experimental_validateMcpEventDelivery({
 			event: {
 				...(occurrence.name === reactionName ? reactionChanged : messagePosted),

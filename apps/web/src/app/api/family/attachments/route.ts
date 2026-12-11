@@ -18,6 +18,7 @@ export const POST = api(async (request, member) => {
 	return familyBoard(member).upload({
 		data,
 		name,
+		channel: request.headers.get("x-family-channel") ?? undefined,
 		type: request.headers.get("content-type") ?? "application/octet-stream",
 	});
 });

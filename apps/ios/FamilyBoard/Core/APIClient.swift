@@ -29,7 +29,7 @@ protocol BoardService: Sendable {
     func makeTask(threadID: String) async throws -> String
     func taskAction(_ action: TaskAction, id: String, reason: String?) async throws
     func people() async throws -> [Person]
-    func upload(data: Data, name: String, type: String) async throws -> MessageAttachment
+    func upload(data: Data, name: String, type: String, channel: String) async throws -> MessageAttachment
     func imageData(path: String) async throws -> Data
     /// The live event stream (SSE), line by line.
     func eventLines(lastEventID: String?) async throws -> AsyncThrowingStream<String, any Error>
@@ -175,10 +175,11 @@ nonisolated struct LiveBoardService: BoardService {
         try await get("/api/family/people", as: PeopleResponse.self).people
     }
 
-    func upload(data: Data, name: String, type: String) async throws -> MessageAttachment {
+    func upload(data: Data, name: String, type: String, channel: String) async throws -> MessageAttachment {
         var request = try request("/api/family/attachments", method: "POST")
         request.setValue(type, forHTTPHeaderField: "Content-Type")
         request.setValue(Self.encode(name), forHTTPHeaderField: "X-Filename")
+        request.setValue(channel, forHTTPHeaderField: "X-Family-Channel")
         request.httpBody = data
         let (body, _) = try await send(request)
         return try JSONDecoder().decode(MessageAttachment.self, from: body)

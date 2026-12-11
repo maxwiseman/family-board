@@ -18,6 +18,7 @@ import {
 	subscriptions,
 	webhookDelivery,
 } from "@/lib/mcp-events";
+import { canReadChannel } from "@/lib/private-channels";
 import { reactionSchema } from "@/lib/reaction-encoding";
 import { auth, db } from "@/services";
 
@@ -56,8 +57,33 @@ const handler = requireMcpAuth(
 
 		const mcpHandler = createMcpHandler(() => {
 			const server = new McpServer({ name: "family-board", version: "0.1.0" });
+			const board = familyBoard(member, agent);
 			experimental_registerMcpEvents(server, {
-				events: [messagePosted, reactionChanged],
+				events: [
+					{
+						...messagePosted,
+						authorize: async (args, ctx) =>
+							(await messagePosted.authorize(args, ctx)) &&
+							(typeof args.channel !== "string" ||
+								(await canReadChannel(member.id, args.channel))),
+					},
+					{
+						...reactionChanged,
+						authorize: async (args, ctx) => {
+							if (
+								!(await reactionChanged.authorize(args, ctx)) ||
+								typeof args.message_id !== "string"
+							)
+								return false;
+							try {
+								const target = await board.thread(args.message_id);
+								return !target.message.deleted;
+							} catch {
+								return false;
+							}
+						},
+					},
+				],
 				getPrincipal: principalFromAuth,
 				subscriptions,
 				delivery: webhookDelivery,
@@ -67,7 +93,6 @@ const handler = requireMcpAuth(
 					maxMs: 7 * 24 * 60 * 60_000,
 				},
 			});
-			const board = familyBoard(member, agent);
 			const respond = (data: unknown) => ({
 				content: [{ type: "text" as const, text: JSON.stringify(data) }],
 			});

@@ -175,6 +175,59 @@ try {
 	await subscriptions.remove(key, context);
 	await deliverBoardEvent({ subscriptionId: key.id, occurrence }, fakeReceiver);
 	assert.equal(deliveries, 1, "Cancellation gates queued events");
+	// A board-wide subscription hears its owner's private channel only while access persists.
+	const privatePath = `private/${tag.replaceAll("-", "")}`;
+	await pool.query(
+		"INSERT INTO family_private_channel(path,name,owner_id) VALUES($1,$2,$3)",
+		[privatePath, "Synthetic channel", memberId],
+	);
+	await pool.query(
+		"INSERT INTO family_private_channel_member(path,user_id) VALUES($1,$2)",
+		[privatePath, memberId],
+	);
+	const wide = { ...key, arguments: {} };
+	const wideOperation = await subscriptions.prepare(wide, context);
+	await subscriptions.upsert({ ...grant, ...wide }, context, wideOperation);
+	const privateEvent = {
+		...occurrence,
+		timestamp: new Date(Date.now() + 1000).toISOString(),
+		data: { ...occurrence.data, channel_id: privatePath },
+	};
+	let privateDeliveries = 0;
+	const privateReceiver = async (
+		_url: string,
+		packet: ReturnType<typeof signedBody>,
+	) => {
+		assert.deepEqual(
+			new Webhook(secret).verify(packet.body, packet.headers),
+			privateEvent,
+		);
+		privateDeliveries++;
+		return { status: 200, body: "" };
+	};
+	await deliverBoardEvent(
+		{ subscriptionId: key.id, occurrence: privateEvent },
+		privateReceiver,
+	);
+	assert.equal(privateDeliveries, 1);
+	await pool.query(
+		"DELETE FROM family_private_channel_member WHERE path=$1 AND user_id=$2",
+		[privatePath, memberId],
+	);
+	await deliverBoardEvent(
+		{ subscriptionId: key.id, occurrence: privateEvent },
+		privateReceiver,
+	);
+	assert.equal(
+		privateDeliveries,
+		1,
+		"Queued webhook cannot be delivered after membership is revoked",
+	);
+	await subscriptions.remove(wide, context);
+	console.log(
+		"PASS: revoked private channel access fences queued MCP webhook delivery.",
+	);
+
 	const fixture = process.env.REACTION_EVENTS_FIXTURE;
 	if (fixture) {
 		// Real Board events from the isolated browser/native HTTP smoke test.

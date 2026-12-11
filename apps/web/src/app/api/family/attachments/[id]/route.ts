@@ -30,6 +30,6 @@ export async function GET(
 		response.headers.get("content-security-policy") ?? "sandbox",
 	);
 	headers.set("x-content-type-options", "nosniff");
-	headers.set("cache-control", "private, max-age=31536000, immutable");
+	headers.set("cache-control", "private, no-store");
 	return new Response(response.body, { headers });
 }

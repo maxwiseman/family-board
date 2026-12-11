@@ -32,7 +32,10 @@ export function formatBytes(size: number) {
 }
 
 /** Uploads one file to the board and returns its attachment record. */
-export async function uploadFile(file: File): Promise<MessageAttachment> {
+export async function uploadFile(
+	file: File,
+	channel: string,
+): Promise<MessageAttachment> {
 	if (file.size > MAX_UPLOAD_BYTES) throw new Error("Files can be up to 4 MB.");
 	const response = await fetch("/api/family/attachments", {
 		method: "POST",
@@ -41,6 +44,7 @@ export async function uploadFile(file: File): Promise<MessageAttachment> {
 			Accept: "application/json",
 			"Content-Type": file.type || "application/octet-stream",
 			"X-Filename": encodeURIComponent(file.name),
+			"X-Family-Channel": channel,
 		},
 		body: file,
 	});
