@@ -855,6 +855,7 @@ dependencies = [
  "rune-kit",
  "serde",
  "serde_json",
+ "unicode-segmentation",
  "ureq",
 ]
 

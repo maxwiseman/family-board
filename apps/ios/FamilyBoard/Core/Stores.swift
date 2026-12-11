@@ -159,7 +159,7 @@ final class BoardStore {
         await loadFeed(channel)
     }
 
-    func react(_ emoji: ReactionKind, to message: Message, remove: Bool, threadID: String?) async throws {
+    func react(_ emoji: String, to message: Message, remove: Bool, threadID: String?) async throws {
         try await service.react(to: message.id, emoji: emoji, remove: remove)
         let rootID = threadID ?? message.id
         async let refreshFeed: Void = loadFeed(message.channel)

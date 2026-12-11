@@ -6,13 +6,14 @@ use std::time::Duration;
 
 use rune::{Pixels, TextEdit};
 use rune::edit::SecretInput;
+use unicode_segmentation::UnicodeSegmentation;
 
 use crate::api::{
     BoardClient, SavedSession, load_saved_session, mock_bundle, save_session,
 };
 use crate::avatars::decode_image_bytes;
 use crate::models::{
-    Channel, LiveStatus, Message, Person, Reaction, ReactionKind, SessionUser, TaskAction, TaskBlock, TaskInfo, TaskState,
+    Channel, LiveStatus, Message, Person, Reaction, SessionUser, TaskAction, TaskBlock, TaskInfo, TaskState,
     ThreadDetail, actor_label, settle_mentions,
 };
 
@@ -42,6 +43,7 @@ pub enum ActiveModal {
     NewChannel,
     NewTask,
     BlockTask { id: String, channel: String },
+    React { id: String },
 }
 
 pub enum BgEvent {
@@ -140,6 +142,7 @@ pub struct AppState {
     // Modals
     pub modal: ActiveModal,
     pub modal_input: TextEdit,
+    pub reaction_picker_error: Option<String>,
     pub new_task_channel: String,
 
     // Background worker plumbing
@@ -208,6 +211,7 @@ impl AppState {
             send_error: None,
             modal: ActiveModal::None,
             modal_input: TextEdit::new(""),
+            reaction_picker_error: None,
             new_task_channel: "general".into(),
             tx,
             rx,
@@ -504,9 +508,33 @@ impl AppState {
         }
     }
 
-    pub fn set_reaction(&mut self, id: String, kind: ReactionKind, remove: bool) {
+    pub fn open_reaction_picker(&mut self, id: String) {
+        self.modal = ActiveModal::React { id };
+        self.modal_input = TextEdit::new("");
+        self.reaction_picker_error = None;
+    }
+
+    pub fn add_reaction(&mut self, id: String, emoji: String) {
+        let emoji = emoji.trim();
+        // Keep sequences such as skin tones, flags, keycaps and ZWJ emoji intact. The server
+        // remains authoritative about whether this single grapheme is an RGI emoji.
+        if emoji.is_ascii() || emoji.len() > 128 || emoji.graphemes(true).count() != 1 {
+            self.reaction_picker_error = Some("Choose or paste one emoji.".into());
+            return;
+        }
+        self.modal = ActiveModal::None;
+        self.modal_input = TextEdit::new("");
+        self.set_reaction(id, emoji.to_owned(), false);
+    }
+
+    pub fn set_reaction(&mut self, id: String, emoji: String, remove: bool) {
         self.reaction_errors.remove(&id);
         if self.mock {
+            let (kind, glyph) = match emoji.as_str() {
+                "thumbs_up" | "👍" => ("thumbs_up", "👍"),
+                "heart" | "❤" | "❤️" => ("heart", "❤️"),
+                glyph => (glyph, glyph),
+            };
             let name = self
                 .user
                 .as_ref()
@@ -519,7 +547,7 @@ impl AppState {
                 let existing = message
                     .reactions
                     .iter_mut()
-                    .find(|item| item.kind == kind.code());
+                    .find(|item| item.kind == kind);
                 match existing {
                     Some(reaction) if remove && reaction.mine => {
                         reaction.mine = false;
@@ -532,7 +560,8 @@ impl AppState {
                         reaction.names.push(name.into());
                     }
                     None if !remove => message.reactions.push(Reaction {
-                        kind: kind.code().into(),
+                        kind: kind.into(),
+                        emoji: Some(glyph.into()),
                         mine: true,
                         names: vec![name.into()],
                     }),
@@ -557,7 +586,7 @@ impl AppState {
         let waker = self.waker.clone();
         thread::spawn(move || {
             // GET on a reply returns its containing thread, with authoritative counts and names.
-            let result = client.react(&id, kind, remove).and_then(|()| {
+            let result = client.react(&id, &emoji, remove).and_then(|()| {
                 client
                     .thread(&id)
                     .map_err(|_| "Reaction saved. Reload to see the update.".into())
@@ -878,6 +907,7 @@ impl AppState {
                     });
                 }
             }
+            ActiveModal::React { id } => self.add_reaction(id, value),
             ActiveModal::BlockTask { id, channel } => {
                 let reason = if value.is_empty() {
                     "Blocked".to_string()
@@ -1318,8 +1348,8 @@ mod reaction_tests {
     #[test]
     fn mock_root_and_reply_reactions_toggle_without_duplicates() {
         let mut state = AppState::new(true);
-        state.set_reaction("7".into(), ReactionKind::ThumbsUp, false);
-        state.set_reaction("7".into(), ReactionKind::ThumbsUp, false);
+        state.set_reaction("7".into(), "👍".into(), false);
+        state.set_reaction("7".into(), "👍".into(), false);
         let detail = &state.threads["7"];
         assert_eq!(detail.message.reactions[0].kind, "thumbs_up");
         assert!(detail.message.reactions[0].mine);
@@ -1329,11 +1359,11 @@ mod reaction_tests {
                 .unwrap().reactions,
             detail.message.reactions,
         );
-        state.set_reaction("r1".into(), ReactionKind::Heart, false);
-        assert_eq!(state.threads["7"].replies[0].reactions[0].kind, "heart");
-        state.set_reaction("r1".into(), ReactionKind::Heart, true);
+        state.set_reaction("r1".into(), "👩🏽‍💻".into(), false);
+        assert_eq!(state.threads["7"].replies[0].reactions[0].glyph(), "👩🏽‍💻");
+        state.set_reaction("r1".into(), "👩🏽‍💻".into(), true);
         assert!(state.threads["7"].replies[0].reactions.is_empty());
-        state.set_reaction("7".into(), ReactionKind::ThumbsUp, true);
+        state.set_reaction("7".into(), "👍".into(), true);
         assert!(state.threads["7"].message.reactions.is_empty());
     }
 
@@ -1353,5 +1383,18 @@ mod reaction_tests {
         assert_eq!(new.reactions[0].kind, "heart");
         assert_eq!(new.reactions[0].names, ["Another test member"]);
         assert!(!new.reactions[0].mine);
+        assert_eq!(new.reactions[0].glyph(), "❤️");
+    }
+
+    #[test]
+    fn picker_handles_one_multicodepoint_emoji_and_rejects_multiple() {
+        let mut state = AppState::new(true);
+        state.open_reaction_picker("7".into());
+        state.add_reaction("7".into(), "👍❤️".into());
+        assert!(state.reaction_picker_error.is_some());
+        assert!(state.threads["7"].message.reactions.is_empty());
+        state.add_reaction("7".into(), " 🏳️‍🌈 ".into());
+        assert!(state.modal == ActiveModal::None);
+        assert_eq!(state.threads["7"].message.reactions[0].glyph(), "🏳️‍🌈");
     }
 }

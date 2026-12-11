@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::models::{
-    AgentColor, Channel, Mention, Message, Person, ReactionKind, SessionUser, TaskAction, TaskActor, TaskBlock,
+    AgentColor, Channel, Mention, Message, Person, SessionUser, TaskAction, TaskActor, TaskBlock,
     TaskClaim, TaskInfo, TaskState, ThreadDetail,
 };
 
@@ -240,7 +240,7 @@ impl BoardClient {
         Ok(env.id)
     }
 
-    pub fn react(&self, id: &str, kind: ReactionKind, remove: bool) -> Result<(), String> {
+    pub fn react(&self, id: &str, emoji: &str, remove: bool) -> Result<(), String> {
         #[derive(Deserialize)]
         struct ReactionResponse {
             ok: bool,
@@ -255,7 +255,7 @@ impl BoardClient {
                 self.agent()
                     .post(&self.url(&format!("/api/family/threads/{id}/reactions"))),
             )
-            .send_json(json!({ "emoji": kind.code(), "remove": remove }))
+            .send_json(json!({ "emoji": emoji, "remove": remove }))
             .map_err(Self::map_err)?
             .into_json()
             .map_err(|e| format!("Decode error: {e}"))?;
@@ -805,14 +805,14 @@ mod reaction_tests {
             reader.read_exact(&mut body).unwrap();
             assert_eq!(
                 serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
-                json!({ "emoji": "heart", "remove": true }),
+                json!({ "emoji": "👩🏽‍💻", "remove": true }),
             );
             connection
                 .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 11\r\nConnection: close\r\n\r\n{\"ok\":true}")
                 .unwrap();
         });
         let client = BoardClient::new(format!("http://{address}"), Some("synthetic-test-session".into()));
-        client.react("42", ReactionKind::Heart, true).unwrap();
+        client.react("42", "👩🏽‍💻", true).unwrap();
         server.join().unwrap();
     }
 }

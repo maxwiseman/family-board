@@ -11,13 +11,13 @@ struct ChannelDrag(String);
 
 use crate::avatars::agent_logo_pixels;
 use crate::models::{
-    LiveStatus, Message, Person, ReactionKind, TASK_COLUMNS, TaskAction, TaskState, actor_label, agent_label,
+    LiveStatus, Message, Person, QUICK_REACTIONS, TASK_COLUMNS, TaskAction, TaskState, actor_label, agent_label,
     expand_mentions, initials,
 };
 use crate::state::{ActiveModal, AppState, AuthPhase, MainView, SettingsTab};
 use crate::theme::{
     ARROW_UP, BoardTheme, CHECK, HAND, HASH, HOUSE, LIST_TODO, MESSAGE_SQUARE, PAPERCLIP, PLUS,
-    REFRESH, REPLY, SEARCH, SETTINGS, SPARKLES, X_ICON,
+    REFRESH, REPLY, SEARCH, SETTINGS, SMILE_PLUS, SPARKLES, X_ICON,
 };
 
 pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
@@ -746,8 +746,7 @@ fn board_panel(s: &AppState, th: &BoardTheme, kit: &Kit) -> El {
                 && msg.task.is_none()
         });
         let active = s.selected_thread.as_deref() == Some(msg.id.as_str());
-        let hovered = s.hovered_message.as_deref() == Some(msg.id.as_str());
-        feed_col = feed_col.child(message_row(msg, compact, active, hovered, true, s, th, kit));
+        feed_col = feed_col.child(message_row(msg, compact, active, true, s, th, kit));
         prev_msg = Some(msg);
     }
 
@@ -903,21 +902,20 @@ fn task_badge(state: TaskState, th: &BoardTheme) -> El {
 
 fn message_reactions(msg: &Message, s: &AppState, th: &BoardTheme, kit: &Kit) -> El {
     let pending = s.reaction_pending.contains(&msg.id);
-    let mut buttons = row().key(format!("reactions-{}", msg.id)).gap(5.0).center_y();
-    for kind in ReactionKind::ALL {
-        let reaction = msg.reactions.iter().find(|item| item.kind == kind.code());
-        let mine = reaction.is_some_and(|item| item.mine);
-        let caption = match reaction {
-            Some(item) if !item.names.is_empty() => format!("{} {}", kind.emoji(), item.names.len()),
-            _ => kind.emoji().into(),
-        };
-        let action = format!("{} {}", if mine { "Remove" } else { "Add" }, kind.label());
-        let help = match reaction {
-            Some(item) if !item.names.is_empty() => format!("{action} · {}", item.names.join(", ")),
-            _ => action.clone(),
-        };
+    let mut badges = row()
+        .key(format!("reactions-{}", msg.id))
+        .w_full()
+        .flex_wrap()
+        .gap(5.0)
+        .center_y();
+    for reaction in msg.reactions.iter().filter(|item| !item.names.is_empty()) {
+        let glyph = reaction.glyph();
+        let caption = format!("{glyph} {}", reaction.names.len());
+        let mine = reaction.mine;
+        let action = if mine { "Remove" } else { "Add" };
+        let help = format!("{action} {glyph} reaction · {}", reaction.names.join(", "));
         let mut button = el()
-            .key(format!("reaction-{}-{}", msg.id, kind.code()))
+            .key(format!("reaction-{}-{}", msg.id, reaction.kind))
             .px(7.0)
             .h(25.0)
             .radius(9.0)
@@ -929,17 +927,21 @@ fn message_reactions(msg: &Message, s: &AppState, th: &BoardTheme, kit: &Kit) ->
             .child(text(caption).font(kit.ty.small_medium).color(th.foreground));
         if !pending {
             let id = msg.id.clone();
+            let kind = reaction.kind.clone();
             button = button.hover(th.hover).cursor(Cursor::Pointer)
                 .on_press(move |s: &mut AppState, tx: &mut Tx| {
                     tx.instant();
-                    s.set_reaction(id.clone(), kind, mine);
+                    s.set_reaction(id.clone(), kind.clone(), mine);
                 });
         }
-        buttons = buttons.child(button);
+        badges = badges.child(button);
     }
-    let mut reactions = col().gap(3.0).child(buttons);
+    let mut reactions = col().gap(3.0);
+    if msg.reactions.iter().any(|item| !item.names.is_empty()) {
+        reactions = reactions.child(badges);
+    }
     if let Some(error) = s.reaction_errors.get(&msg.id) {
-        reactions = reactions.child(text(error).font(kit.ty.small).color(th.muted_fg));
+        reactions = reactions.child(text(error).font(kit.ty.small).color(th.destructive).wrap());
     }
     reactions
 }
@@ -948,12 +950,13 @@ fn message_row(
     msg: &Message,
     compact: bool,
     active: bool,
-    hovered: bool,
     allow_open_thread: bool,
     s: &AppState,
     th: &BoardTheme,
     kit: &Kit,
 ) -> El {
+    let hover_key = format!("{}-{}", if allow_open_thread { "feed" } else { "thread" }, msg.id);
+    let hovered = s.hovered_message.as_deref() == Some(hover_key.as_str());
     let mut content = col()
         .key(format!("msg-content-{}", msg.id))
         .grow(1.0)
@@ -999,7 +1002,10 @@ fn message_row(
         );
     }
 
-    if !msg.deleted {
+    if !msg.deleted
+        && (msg.reactions.iter().any(|item| !item.names.is_empty())
+            || s.reaction_errors.contains_key(&msg.id))
+    {
         content = content.child(message_reactions(msg, s, th, kit));
     }
 
@@ -1061,8 +1067,8 @@ fn message_row(
         .w_full()
         .child(base_row);
 
-    if allow_open_thread {
-        let hover_id = msg.id.clone();
+    if allow_open_thread || !msg.deleted {
+        let hover_id = hover_key;
         wrapper = wrapper.on_hover_change(move |s: &mut AppState, is_over, tx: &mut Tx| {
             tx.instant();
             if is_over {
@@ -1072,8 +1078,7 @@ fn message_row(
             }
         });
 
-        if hovered {
-            let reply_id = msg.id.clone();
+        if hovered && (allow_open_thread || !s.reaction_pending.contains(&msg.id)) {
             let mut action_bar = row()
                 .key(format!("msg-actions-{}", msg.id))
                 .padding(3.0)
@@ -1082,8 +1087,29 @@ fn message_row(
                 .radius(9.0)
                 .fill(th.card)
                 .border(1.0, th.border)
-                .shadow(4.0, 12.0, Color { r: 0.0, g: 0.0, b: 0.0, a: if th.dark { 0.4 } else { 0.12 } })
-                .child(
+                .shadow(4.0, 12.0, Color { r: 0.0, g: 0.0, b: 0.0, a: if th.dark { 0.4 } else { 0.12 } });
+            if !msg.deleted && !s.reaction_pending.contains(&msg.id) {
+                let id = msg.id.clone();
+                action_bar = action_bar.child(
+                    el().key(format!("msg-react-btn-{}", msg.id))
+                        .size(26.0, 26.0)
+                        .radius(6.0)
+                        .center()
+                        .hover(th.hover)
+                        .cursor(Cursor::Pointer)
+                        .label("Add reaction")
+                        .help("Add reaction")
+                        .child(icon(&SMILE_PLUS, 15.0).color(th.foreground))
+                        .on_press(move |s: &mut AppState, tx: &mut Tx| {
+                            tx.instant();
+                            s.open_reaction_picker(id.clone());
+                            tx.focus("modal-input", true);
+                        }),
+                );
+            }
+            if allow_open_thread {
+                let reply_id = msg.id.clone();
+                action_bar = action_bar.child(
                     el().key(format!("msg-reply-btn-{}", msg.id))
                         .size(26.0, 26.0)
                         .radius(6.0)
@@ -1096,8 +1122,9 @@ fn message_row(
                             s.open_thread(reply_id.clone());
                         }),
                 );
+            }
 
-            if msg.task.is_none() {
+            if allow_open_thread && msg.task.is_none() && !msg.deleted {
                 let task_id = msg.id.clone();
                 let task_ch = msg.channel.clone();
                 action_bar = action_bar.child(
@@ -1887,7 +1914,7 @@ fn thread_panel(s: &AppState, thread_id: &str, th: &BoardTheme, kit: &Kit) -> El
         .gap(6.0);
 
     if let Some(d) = detail {
-        body_content = body_content.child(message_row(&d.message, false, false, false, false, s, th, kit));
+        body_content = body_content.child(message_row(&d.message, false, false, false, s, th, kit));
 
         if let Some(task) = &d.message.task {
             body_content = body_content.child(task_detail_card(&d.message, task.state, th, kit));
@@ -1913,7 +1940,7 @@ fn thread_panel(s: &AppState, thread_id: &str, th: &BoardTheme, kit: &Kit) -> El
         let mut prev: Option<&Message> = None;
         for reply in &d.replies {
             let compact = prev.is_some_and(|p| p.author == reply.author);
-            body_content = body_content.child(message_row(reply, compact, false, false, false, s, th, kit));
+            body_content = body_content.child(message_row(reply, compact, false, false, s, th, kit));
             prev = Some(reply);
         }
     } else {
@@ -2436,10 +2463,16 @@ fn modal_overlay(s: &AppState, th: &BoardTheme, kit: &Kit) -> El {
             "Waiting on dates from Mom",
             "Block task",
         ),
+        ActiveModal::React { .. } => (
+            "Add reaction",
+            "Pick one below, or paste one emoji from your system’s emoji picker.",
+            "Paste an emoji",
+            "Add reaction",
+        ),
         ActiveModal::None => return el(),
     };
 
-    let dialog = col()
+    let mut dialog = col()
         .key("modal-dialog")
         .w(400.0)
         .padding(22.0)
@@ -2452,7 +2485,32 @@ fn modal_overlay(s: &AppState, th: &BoardTheme, kit: &Kit) -> El {
                 .gap(4.0)
                 .child(text(title).font(kit.ty.body_medium).color(th.foreground))
                 .child(text(desc).font(kit.ty.small).color(th.muted_fg).wrap()),
-        )
+        );
+    if let ActiveModal::React { id } = &s.modal {
+        let mut quick = row().w_full().flex_wrap().gap(5.0);
+        for &(glyph, name) in QUICK_REACTIONS {
+            let id = id.clone();
+            quick = quick.child(
+                el().key(format!("reaction-option-{glyph}"))
+                    .size(34.0, 34.0)
+                    .radius(8.0)
+                    .center()
+                    .fill(th.background)
+                    .border(1.0, th.border)
+                    .hover(th.hover)
+                    .cursor(Cursor::Pointer)
+                    .label(name)
+                    .help(name)
+                    .child(text(glyph).font(kit.ty.body_medium).color(th.foreground))
+                    .on_press(move |s: &mut AppState| s.add_reaction(id.clone(), glyph.into())),
+            );
+        }
+        dialog = dialog.child(quick);
+        if let Some(error) = &s.reaction_picker_error {
+            dialog = dialog.child(text(error).font(kit.ty.small).color(th.destructive).wrap());
+        }
+    }
+    let dialog = dialog
         .child(
             row()
                 .w_full()
@@ -2514,4 +2572,53 @@ fn modal_overlay(s: &AppState, th: &BoardTheme, kit: &Kit) -> El {
         .center()
         .fill(th.scrim)
         .child(dialog)
+}
+
+#[cfg(test)]
+mod reaction_ui_tests {
+    use super::*;
+    use rune::{Env, Runtime};
+
+    fn test_view(s: &AppState, _: &mut Cx<AppState>) -> El {
+        let theme = BoardTheme::new(false);
+        let kit = Kit::neutral(false);
+        let thread = &s.threads["7"];
+        let mut root = col()
+            .w_full()
+            .h_full()
+            .padding(24.0)
+            .gap(14.0)
+            .child(message_row(&thread.message, false, false, true, s, &theme, &kit))
+            .child(message_row(&thread.replies[0], false, false, false, s, &theme, &kit));
+        if s.modal != ActiveModal::None {
+            root = root.child(modal_overlay(s, &theme, &kit));
+        }
+        root
+    }
+
+    #[test]
+    fn hover_toolbar_opens_picker_and_only_populated_badges_show() {
+        let mut runtime = Runtime::new(AppState::new(true), test_view, (640.0, 420.0), Env::new(false, 1.0));
+        runtime.frame(0.0);
+        assert!(runtime.find("reactions-7").is_none());
+        assert!(runtime.find("msg-react-btn-7").is_none());
+
+        let (x, y) = runtime.find("msg-inner-7").unwrap();
+        runtime.pointer_move(x, y);
+        runtime.frame(0.016);
+        assert!(runtime.find("msg-reply-btn-7").is_some());
+        runtime.click("msg-react-btn-7");
+        runtime.click("reaction-option-🎉");
+        assert!(runtime.find("reaction-7-🎉").is_some());
+        assert!(runtime.find("reaction-7-heart").is_none());
+        runtime.click("reaction-7-🎉");
+        assert!(runtime.find("reactions-7").is_none());
+
+        let (x, y) = runtime.find("msg-inner-r1").unwrap();
+        runtime.pointer_move(x, y);
+        runtime.frame(0.016);
+        runtime.click("msg-react-btn-r1");
+        runtime.click("reaction-option-🔥");
+        assert!(runtime.find("reaction-r1-🔥").is_some());
+    }
 }

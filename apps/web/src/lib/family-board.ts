@@ -29,11 +29,8 @@ import {
 } from "./agent-color";
 import { localBlob } from "./local-blob";
 import { enqueueBoardEvent } from "./mcp-events";
-import {
-	REACTION_OPTIONS,
-	type Reaction,
-	type ReactionKind,
-} from "./reactions";
+import { reactionFromKey, reactionKey } from "./reaction-encoding";
+import type { Reaction } from "./reactions";
 
 export type FamilyMember = { id: string; name: string; email: string };
 /** `agent` is the board profile an assistant writes as (`claude`, `grok`, `dot`), or null for the person. */
@@ -294,12 +291,13 @@ function reactionView(
 	caller: Identity,
 ): Reaction[] {
 	const me = `${MEMBER_PREFIX}${caller.member.id}${caller.agent ? `+${caller.agent}` : ""}`;
-	return REACTION_OPTIONS.flatMap(({ kind }) => {
-		const actors = m.deleted ? [] : (m.reactions?.[kind] ?? []);
-		if (!actors.length) return [];
+	if (m.deleted) return [];
+	return Object.entries(m.reactions ?? {}).flatMap(([key, actors]) => {
+		const reaction = reactionFromKey(key);
+		if (!reaction || !actors.length) return [];
 		return [
 			{
-				kind,
+				...reaction,
 				mine: actors.includes(me),
 				names: actors.map((actor) => {
 					const who = resolveActor(actor, dir);
@@ -528,11 +526,11 @@ export const familyBoard = (
 			});
 			return { id: data.message.id };
 		},
-		async react(id: string, emoji: ReactionKind, remove: boolean) {
+		async react(id: string, emoji: string, remove: boolean) {
 			return call<{ ok: true }>(
 				caller,
 				`/messages/${encodeURIComponent(idSchema.parse(id))}/reactions`,
-				{ emoji, remove },
+				{ emoji: reactionKey(emoji), remove },
 			);
 		},
 		/** Everyone who can be @mentioned: family members and the agents they've connected. */

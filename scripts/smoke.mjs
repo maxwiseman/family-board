@@ -59,17 +59,31 @@ assert.ok(thread.message.author.includes("Smoke"));
 const reply = await call("/api/family/threads/" + post.id, { text: "Reply test" });
 assert.equal((await call("/api/family/threads/" + post.id)).replies.length, 1);
 const reactionPath = (id) => "/api/family/threads/" + id + "/reactions";
-for (const [id, emoji] of [[post.id, "thumbs_up"], [reply.id, "heart"]]) {
+for (const [id, emoji, glyph] of [
+  [post.id, "thumbs_up", "👍"],
+  [reply.id, "heart", "❤️"],
+  [post.id, "🧑🏽‍🚀", "🧑🏽‍🚀"],
+  [reply.id, "🇺🇸", "🇺🇸"],
+  [reply.id, "1️⃣", "1️⃣"],
+]) {
   await call(reactionPath(id), { emoji });
   await call(reactionPath(id), { emoji });
   const updated = await call("/api/family/threads/" + post.id);
   const message = [updated.message, ...updated.replies].find((message) => message.id === id);
-  assert.deepEqual(message.reactions, [{ kind: emoji, mine: true, names: ["Smoke Test"] }]);
+  assert.deepEqual(message.reactions, [{ kind: emoji, emoji: glyph, mine: true, names: ["Smoke Test"] }]);
   await call(reactionPath(id), { emoji, remove: true });
   const removed = await call("/api/family/threads/" + post.id);
   assert.equal([removed.message, ...removed.replies].find((message) => message.id === id).reactions, undefined);
 }
-console.log("PASS: add, deduplicate, display, and remove reactions on posts and replies.");
+const invalidReaction = await request(reactionPath(post.id), {
+  method: "POST", headers: authHeaders, body: JSON.stringify({ emoji: "👍❤️" }),
+});
+assert.equal(invalidReaction.status, 400, "reject multiple emojis");
+const anonymousReaction = await request(reactionPath(post.id), {
+  method: "POST", headers, body: JSON.stringify({ emoji: "👍" }),
+});
+assert.equal(anonymousReaction.status, 401, "require a signed-in reactor");
+console.log("PASS: add, deduplicate, display, and remove legacy and Unicode reactions on posts and replies.");
 const channels = await call("/api/family/channels");
 assert.ok(channels.channels.some((c) => c.path === channel));
 assert.equal((await call("/api/family/threads?channel=" + channel)).threads[0].replyCount, 1);

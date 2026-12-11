@@ -8,6 +8,10 @@ struct MessageRow: View {
     var threadID: String?
     @State private var error: String?
     @State private var reactionBusy = false
+    @State private var askingForEmoji = false
+    @State private var customEmoji = ""
+
+    private let quickReactions = ["👍", "❤️", "😂", "🎉", "👀", "🙏"]
     @State private var swipeOffset: CGFloat = 0
     @State private var swipeTriggered = false
 
@@ -86,8 +90,8 @@ struct MessageRow: View {
                 if let attachments = message.attachments, !attachments.isEmpty {
                     AttachmentsView(attachments: attachments)
                 }
-                if message.deleted != true {
-                    reactionBar
+                if message.deleted != true, let reactions = message.reactions, !reactions.isEmpty {
+                    reactionBadges(reactions)
                 }
                 if let error {
                     Text(error)
@@ -105,6 +109,9 @@ struct MessageRow: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            if message.deleted != true {
+                reactionPicker
+            }
         }
         .padding(.horizontal, 16)
         .padding(.top, compact ? 2 : 10)
@@ -112,7 +119,25 @@ struct MessageRow: View {
         .contentShape(.rect)
         .contentShape(.contextMenuPreview, .rect(cornerRadius: 14))
         .onTapGesture { onOpenThread?() }
+        .alert("Add a reaction", isPresented: $askingForEmoji) {
+            TextField("One emoji", text: $customEmoji)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+            Button("Cancel", role: .cancel) {}
+            Button("Add") {
+                toggleReaction(MessageReaction.canonical(enteredEmoji), remove: false)
+            }
+            .disabled(enteredEmoji.count != 1)
+        } message: {
+            Text("Choose one emoji using your keyboard, or paste it here.")
+        }
         .contextMenu {
+            if message.deleted != true {
+                Button("Add Reaction…", systemImage: "face.smiling") {
+                    showEmojiEntry()
+                }
+                .disabled(reactionBusy)
+            }
             if let onOpenThread {
                 Button("Reply in Thread", systemImage: "arrowshape.turn.up.left", action: onOpenThread)
             }
@@ -125,18 +150,27 @@ struct MessageRow: View {
         }
     }
 
-    private func reaction(_ kind: ReactionKind) -> MessageReaction? {
-        message.reactions?.first { $0.kind == kind.rawValue }
+    private var enteredEmoji: String {
+        customEmoji.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    private var reactionBar: some View {
-        HStack(spacing: 5) {
-            ForEach(ReactionKind.allCases, id: \.self) { kind in
-                if let reaction = reaction(kind), !reaction.names.isEmpty {
+    private func showEmojiEntry() {
+        customEmoji = ""
+        askingForEmoji = true
+    }
+
+    private func hasMine(_ kind: String) -> Bool {
+        message.reactions?.contains { $0.kind == kind && $0.mine } == true
+    }
+
+    private func reactionBadges(_ reactions: [MessageReaction]) -> some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 5) {
+                ForEach(reactions) { reaction in
                     Button {
-                        toggleReaction(kind)
+                        toggleReaction(reaction.kind)
                     } label: {
-                        Text("\(kind.emoji) \(reaction.names.count)")
+                        Text("\(reaction.glyph) \(reaction.names.count)")
                             .font(.footnote)
                             .padding(.horizontal, 8)
                             .padding(.vertical, 5)
@@ -146,38 +180,49 @@ struct MessageRow: View {
                             )
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("\(kind.label): \(reaction.names.joined(separator: ", "))")
+                    .accessibilityLabel("\(reaction.glyph): \(reaction.names.joined(separator: ", "))")
                     .accessibilityHint(reaction.mine ? "Remove your reaction" : "Add your reaction")
                 }
             }
-            Menu {
-                ForEach(ReactionKind.allCases, id: \.self) { kind in
-                    let summary = reaction(kind)
-                    Section {
-                        Button("\(kind.emoji) \(summary?.mine == true ? "Remove" : "Add") \(kind.label.lowercased())") {
-                            toggleReaction(kind)
-                        }
-                    } header: {
-                        if let names = summary?.names, !names.isEmpty {
-                            Text(names.joined(separator: ", "))
-                        }
-                    }
-                }
-            } label: {
-                Image(systemName: "face.smiling")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .frame(width: 34, height: 30)
-                    .contentShape(.rect)
-            }
-            .accessibilityLabel("Reactions")
         }
+        .scrollIndicators(.hidden)
         .disabled(reactionBusy)
     }
 
-    private func toggleReaction(_ kind: ReactionKind) {
+    private var reactionPicker: some View {
+        Menu {
+            Section("Quick reactions") {
+                ForEach(quickReactions, id: \.self) { emoji in
+                    let kind = MessageReaction.canonical(emoji)
+                    Button("\(emoji) \(hasMine(kind) ? "Remove" : "Add")") {
+                        toggleReaction(kind)
+                    }
+                }
+                Button("Other Emoji…", systemImage: "face.smiling") {
+                    showEmojiEntry()
+                }
+            }
+            if let reactions = message.reactions, !reactions.isEmpty {
+                Section("Who reacted") {
+                    ForEach(reactions) { reaction in
+                        Text("\(reaction.glyph) \(reaction.names.joined(separator: ", "))")
+                    }
+                }
+            }
+        } label: {
+            Image(systemName: "face.smiling")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .frame(width: 30, height: 30)
+                .contentShape(.rect)
+        }
+        .accessibilityLabel("Reactions")
+        .disabled(reactionBusy)
+    }
+
+    private func toggleReaction(_ kind: String, remove: Bool? = nil) {
         guard !reactionBusy else { return }
-        let remove = reaction(kind)?.mine == true
+        let remove = remove ?? hasMine(kind)
         reactionBusy = true
         error = nil
         Task {

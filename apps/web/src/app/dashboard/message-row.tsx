@@ -13,8 +13,7 @@ import {
 	TooltipTrigger,
 } from "@family-board/ui/components/tooltip";
 import { cn } from "@family-board/ui/lib/utils";
-import { Bot, ListTodo } from "lucide-react";
-import type { ReactNode } from "react";
+import { Bot, ListTodo, Reply } from "lucide-react";
 
 import { agentColorCss } from "@/lib/agent-color";
 
@@ -29,7 +28,11 @@ import {
 	logoPadding,
 } from "./board-api";
 import { MessageMarkdown } from "./message-markdown";
-import { MessageReactions } from "./message-reactions";
+import {
+	ReactionBadges,
+	ReactionPicker,
+	useMessageReactions,
+} from "./message-reactions";
 import { TaskBadge } from "./tasks";
 
 function SenderAvatar({ message }: { message: BoardMessage }) {
@@ -78,6 +81,7 @@ export function MessageRow({
 	onMakeTask?: () => void;
 }) {
 	const replies = message.replyCount ?? 0;
+	const reactions = useMessageReactions(message);
 
 	return (
 		<Message
@@ -111,7 +115,9 @@ export function MessageRow({
 			) : (
 				<SenderAvatar message={message} />
 			)}
-			<MessageContent className="gap-1">
+			<MessageContent
+				className={cn("gap-1", !message.deleted && "pointer-coarse:pr-9")}
+			>
 				{!compact && (
 					<div className="flex min-w-0 items-baseline gap-1.5 text-sm">
 						{message.agent ? (
@@ -165,7 +171,7 @@ export function MessageRow({
 					<MessageMarkdown text={message.text} mentions={message.mentions} />
 				)}
 				<MessageAttachments attachments={message.attachments ?? []} />
-				{!message.deleted && <MessageReactions message={message} />}
+				<ReactionBadges {...reactions} />
 				{onOpenThread && replies > 0 && (
 					<div className="pt-1">
 						<Button variant="secondary" size="xs" onClick={onOpenThread}>
@@ -174,17 +180,31 @@ export function MessageRow({
 					</div>
 				)}
 			</MessageContent>
-			{((onOpenThread && replies === 0) || onMakeTask) && (
-				<div className="absolute top-1.5 right-3 flex gap-1 opacity-0 group-focus-within/row:opacity-100 group-hover/row:opacity-100 pointer-coarse:hidden">
-					{onMakeTask && (
-						<Button variant="secondary" size="xs" onClick={onMakeTask}>
-							<ListTodo data-icon="inline-start" />
-							Make task
+			{(!message.deleted || onOpenThread || onMakeTask) && (
+				<div className="bg-popover pointer-events-none absolute top-1 right-2 z-10 flex items-center gap-0.5 rounded-xl border p-0.5 opacity-0 shadow-sm transition-opacity group-focus-within/row:pointer-events-auto group-focus-within/row:opacity-100 group-hover/row:pointer-events-auto group-hover/row:opacity-100 pointer-coarse:pointer-events-auto pointer-coarse:opacity-100">
+					{!message.deleted && <ReactionPicker {...reactions} />}
+					{onOpenThread && (
+						<Button
+							variant="ghost"
+							size="icon-sm"
+							aria-label="Reply"
+							title="Reply"
+							className="pointer-coarse:hidden"
+							onClick={onOpenThread}
+						>
+							<Reply />
 						</Button>
 					)}
-					{onOpenThread && replies === 0 && (
-						<Button variant="secondary" size="xs" onClick={onOpenThread}>
-							Reply
+					{onMakeTask && (
+						<Button
+							variant="ghost"
+							size="icon-sm"
+							aria-label="Make task"
+							title="Make task"
+							className="pointer-coarse:hidden"
+							onClick={onMakeTask}
+						>
+							<ListTodo />
 						</Button>
 					)}
 				</div>

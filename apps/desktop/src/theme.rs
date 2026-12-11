@@ -204,6 +204,12 @@ pub static PAPERCLIP: Icon = Icon {
     body: r#"<path d="M15 7l-6.5 6.5a1.5 1.5 0 0 0 3 3l6.5 -6.5a3 3 0 0 0 -6 -6l-6.5 6.5a4.5 4.5 0 0 0 9 9l6.5 -6.5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
 };
 
+pub static SMILE_PLUS: Icon = Icon {
+    name: "smile-plus",
+    view: 24.0,
+    body: r#"<path d="M22 11.1V12a10 10 0 1 1-10-10c.32 0 .63.01.95.04M16 5h6m-3-3v6M8 14s1.5 2 4 2 4-2 4-2M9 9h.01M15 9h.01" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
+};
+
 pub static REPLY: Icon = Icon {
     name: "tabler-arrow-back-up",
     view: 24.0,

@@ -66,19 +66,24 @@ nonisolated struct TaskInfo: Codable, Hashable, Sendable {
     let reason: String?
 }
 
-nonisolated enum ReactionKind: String, CaseIterable, Codable, Sendable {
-    case thumbsUp = "thumbs_up"
-    case heart
-
-    var emoji: String { self == .thumbsUp ? "👍" : "❤️" }
-    var label: String { self == .thumbsUp ? "Thumbs up" : "Heart" }
-}
-
-nonisolated struct MessageReaction: Codable, Hashable, Sendable {
-    // Use a string so a newer server's extra reaction kind can't break message decoding.
+nonisolated struct MessageReaction: Codable, Hashable, Sendable, Identifiable {
     let kind: String
     let mine: Bool
     let names: [String]
+    var emoji: String? = nil
+
+    var id: String { kind }
+    var glyph: String { emoji ?? Self.legacyGlyphs[kind] ?? kind }
+
+    static let legacyGlyphs = ["thumbs_up": "👍", "heart": "❤️"]
+
+    static func canonical(_ emoji: String) -> String {
+        switch emoji {
+        case "👍": "thumbs_up"
+        case "❤", "❤️": "heart"
+        default: emoji
+        }
+    }
 }
 
 nonisolated struct Message: Codable, Hashable, Sendable, Identifiable {

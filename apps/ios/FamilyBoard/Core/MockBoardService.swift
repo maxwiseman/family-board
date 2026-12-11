@@ -5,18 +5,19 @@ nonisolated struct MockBoardService: BoardService {
     private let reactions = MockReactions()
 
     private actor MockReactions {
-        private var kindsByMessage: [String: Set<ReactionKind>] = [:]
+        private var kindsByMessage: [String: Set<String>] = [:]
 
-        func set(_ kind: ReactionKind, for id: String, remove: Bool) {
-            if remove { kindsByMessage[id]?.remove(kind) }
-            else { kindsByMessage[id, default: []].insert(kind) }
+        func set(_ kind: String, for id: String, remove: Bool) {
+            let canonical = MessageReaction.canonical(kind)
+            if remove { kindsByMessage[id]?.remove(canonical) }
+            else { kindsByMessage[id, default: []].insert(canonical) }
         }
 
         func decorate(_ message: Message) -> Message {
             var result = message
             let chosen = kindsByMessage[message.id] ?? []
-            result.reactions = ReactionKind.allCases.filter(chosen.contains).map {
-                MessageReaction(kind: $0.rawValue, mine: true, names: [MockBoardService.me.name])
+            result.reactions = chosen.sorted().map {
+                MessageReaction(kind: $0, mine: true, names: [MockBoardService.me.name], emoji: MessageReaction.legacyGlyphs[$0] ?? $0)
             }
             return result
         }
@@ -83,7 +84,7 @@ nonisolated struct MockBoardService: BoardService {
     func post(channel: String, text: String, attachments: [String]) async throws -> String { UUID().uuidString }
     func reply(to id: String, text: String, attachments: [String]) async throws -> String { UUID().uuidString }
 
-    func react(to id: String, emoji: ReactionKind, remove: Bool) async throws {
+    func react(to id: String, emoji: String, remove: Bool) async throws {
         await reactions.set(emoji, for: id, remove: remove)
     }
 
