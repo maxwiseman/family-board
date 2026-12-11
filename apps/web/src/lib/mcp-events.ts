@@ -1,13 +1,13 @@
 import "server-only";
 import { createHash, randomUUID } from "node:crypto";
-import { ProtocolError, type AuthInfo } from "@modelcontextprotocol/server";
+import { type AuthInfo, ProtocolError } from "@modelcontextprotocol/server";
 import type { BoardEventView } from "@vercel/board";
 import { send } from "@vercel/queue";
 import {
-	experimental_validateMcpEventDelivery,
 	type ExperimentalMcpEventDefinition,
 	type ExperimentalMcpSubscriptionStore,
 	type ExperimentalMcpWebhookDelivery,
+	experimental_validateMcpEventDelivery,
 } from "mcp-handler";
 import { Pool, type PoolClient } from "pg";
 import { z } from "zod";
@@ -21,7 +21,10 @@ import {
 	signedBody,
 } from "./event-webhook";
 
-const eventName = "messageboard.message.posted";
+import { reactionFromKey } from "./reaction-encoding";
+
+const postedName = "messageboard.message.posted";
+const reactionName = "messageboard.reaction.changed";
 export const eventTopic = "family-board-mcp-events";
 const secretKey = () => ENV.BETTER_AUTH_SECRET;
 const pool = new Pool({
@@ -36,14 +39,26 @@ const channel = z
 	.string()
 	.max(80)
 	.regex(/^[a-z0-9-]+(?:\/[a-z0-9-]+)*$/);
-const filters = z.strictObject({ channel: channel.optional() });
+const postedFilters = z.strictObject({ channel: channel.optional() });
+const reactionFilters = z.strictObject({
+	message_id: z
+		.string()
+		.min(1)
+		.max(200)
+		.describe("Exact ID of the message or reply to watch."),
+});
 const id = z.string().min(1).max(250);
-const payloadSchema = z.strictObject({
+const messagePayload = z.strictObject({
 	board_name: z.literal("Family Board"),
 	channel_id: channel,
 	message_id: id,
 	thread_id: id,
 	actor_id: id,
+});
+
+const reactionPayload = messagePayload.extend({
+	action: z.enum(["added", "removed"]),
+	emoji: z.string().min(1).max(64),
 });
 
 const principalSchema = z.tuple([z.string().min(1), z.string().min(1)]);
@@ -76,11 +91,21 @@ async function authorized(
 }
 
 export const messagePosted: ExperimentalMcpEventDefinition = {
-	name: eventName,
+	name: postedName,
 	description:
 		"A message or reply was posted to the private Family Board. Choose a channel to narrow the subscription; omit it to watch the whole board. Only identifiers are sent, not message contents.",
-	inputSchema: filters,
-	payloadSchema,
+	inputSchema: postedFilters,
+	payloadSchema: messagePayload,
+	authorizeDiscovery: ({ principal }) => authorized(principal),
+	authorize: (_, { principal }) => authorized(principal),
+};
+
+export const reactionChanged: ExperimentalMcpEventDefinition = {
+	name: reactionName,
+	description:
+		"A reaction was added to or removed from one Family Board message or reply. A message ID is required. Use the event as a signal to read the current tally, not as a vote counter. No message contents are sent.",
+	inputSchema: reactionFilters,
+	payloadSchema: reactionPayload,
 	authorizeDiscovery: ({ principal }) => authorized(principal),
 	authorize: (_, { principal }) => authorized(principal),
 };
@@ -307,13 +332,18 @@ export const webhookDelivery: ExperimentalMcpWebhookDelivery = {
 	},
 };
 
-const occurrenceSchema = z.strictObject({
+const occurrenceBase = z.strictObject({
 	eventId: id,
-	name: z.literal(eventName),
 	timestamp: z.iso.datetime(),
-	data: payloadSchema,
 	cursor: z.null(),
 });
+const occurrenceSchema = z.discriminatedUnion("name", [
+	occurrenceBase.extend({ name: z.literal(postedName), data: messagePayload }),
+	occurrenceBase.extend({
+		name: z.literal(reactionName),
+		data: reactionPayload,
+	}),
+]);
 const deliverySchema = z.strictObject({
 	subscriptionId: z.string().regex(/^sub_[a-f0-9]{64}$/),
 	occurrence: occurrenceSchema,
@@ -321,54 +351,87 @@ const deliverySchema = z.strictObject({
 type Occurrence = z.infer<typeof occurrenceSchema>;
 type Delivery = z.infer<typeof deliverySchema>;
 
-/** The board's own durable watcher supplies these events. No contents are copied into the queue. */
+/** The board's durable watcher supplies events for all clients. Never copy message contents. */
 export function occurrenceFromBoard(event: BoardEventView): Occurrence | null {
-	if (event.type !== "message.posted" || !event.message) return null;
+	if (
+		event.type !== "message.posted" &&
+		event.type !== "reaction.added" &&
+		event.type !== "reaction.removed"
+	)
+		return null;
 	const m = event.message;
-	return occurrenceSchema.parse({
+	if (!m) return null;
+	const base = {
 		eventId:
 			"evt_" +
 			createHash("sha256")
 				.update(`family-board:${event.cursor}:${m.id}`)
 				.digest("hex"),
-		name: eventName,
 		timestamp: new Date(event.createdAt).toISOString(),
-		data: {
-			board_name: "Family Board",
-			channel_id: m.channel,
-			message_id: m.id,
-			thread_id: m.re ?? m.id,
-			actor_id: m.by.actor,
-		},
 		cursor: null,
+	};
+	const target = {
+		board_name: "Family Board",
+		channel_id: m.channel,
+		message_id: m.id,
+		thread_id: m.re ?? m.id,
+	};
+	if (event.type === "message.posted") {
+		return occurrenceSchema.parse({
+			...base,
+			name: postedName,
+			data: { ...target, actor_id: m.by.actor },
+		});
+	}
+	const reaction = reactionFromKey(event.payload.emoji);
+	if (!reaction || m.deleted) return null;
+	return occurrenceSchema.parse({
+		...base,
+		name: reactionName,
+		data: {
+			...target,
+			actor_id: event.payload.by.actor,
+			action: event.type === "reaction.added" ? "added" : "removed",
+			emoji: reaction.emoji,
+		},
 	});
 }
 
-export async function enqueueBoardEvent(event: BoardEventView) {
+async function dispatch(message: Delivery) {
+	if (!process.env.VERCEL) {
+		await deliverBoardEvent(message);
+		return;
+	}
+	// The board watcher acks after enqueue. Retries publish with stable idempotency keys.
+	await send(eventTopic, message, {
+		idempotencyKey: createHash("sha256")
+			.update(`${message.subscriptionId}:${message.occurrence.eventId}`)
+			.digest("hex"),
+		retentionSeconds: 3600,
+	});
+}
+
+export async function enqueueBoardEvent(
+	event: BoardEventView,
+	dispatchDelivery: (message: Delivery) => Promise<void> = dispatch,
+) {
 	const occurrence = occurrenceFromBoard(event);
 	if (!occurrence) return;
 	const rows = await pool.query<{ id: string }>(
 		`SELECT id FROM family_event_subscription
 		 WHERE name=$1 AND active_since<=$2 AND expires_at>now()
 		   AND callback IS NOT NULL AND secret IS NOT NULL
-		   AND (args->>'channel' IS NULL OR args->>'channel'=$3)`,
-		[eventName, occurrence.timestamp, occurrence.data.channel_id],
+		   AND (args->>'channel' IS NULL OR args->>'channel'=$3)
+		   AND ($4::text IS NULL OR args->>'message_id'=$4)`,
+		[
+			occurrence.name,
+			occurrence.timestamp,
+			occurrence.data.channel_id,
+			occurrence.name === reactionName ? occurrence.data.message_id : null,
+		],
 	);
 	for (const row of rows.rows) {
-		const message: Delivery = { subscriptionId: row.id, occurrence };
-		if (!process.env.VERCEL) {
-			// Dev's board watcher uses local timers. Never use the real Vercel queue in development.
-			await deliverBoardEvent(message);
-		} else {
-			// The durable board watcher acks only after every enqueue succeeds; retrying publishes
-			// the same idempotency keys. Vercel Queues owns the retries across process restarts.
-			await send(eventTopic, message, {
-				idempotencyKey: createHash("sha256")
-					.update(`${row.id}:${occurrence.eventId}`)
-					.digest("hex"),
-				retentionSeconds: 3600,
-			});
-		}
+		await dispatchDelivery({ subscriptionId: row.id, occurrence });
 	}
 }
 
@@ -386,13 +449,23 @@ export async function deliverBoardEvent(
 			`SELECT * FROM family_event_subscription
 		 WHERE id=$1 AND name=$2 AND active_since<=$3 AND expires_at>now()
 		  AND callback IS NOT NULL AND secret IS NOT NULL FOR UPDATE`,
-			[subscriptionId, eventName, occurrence.timestamp],
+			[subscriptionId, occurrence.name, occurrence.timestamp],
 		);
 		const row = result.rows[0];
 		if (!row || !row.callback || !row.secret || !row.expires_at) return;
 		const principal = JSON.stringify([row.user_id, row.client_id]);
-		const args = filters.parse(row.args);
-		if (args.channel && args.channel !== occurrence.data.channel_id) return;
+		if (occurrence.name === reactionName) {
+			const args = reactionFilters.safeParse(row.args);
+			if (!args.success || args.data.message_id !== occurrence.data.message_id)
+				return;
+		} else {
+			const args = postedFilters.safeParse(row.args);
+			if (
+				!args.success ||
+				(args.data.channel && args.data.channel !== occurrence.data.channel_id)
+			)
+				return;
+		}
 		if (!(await authorized(principal, client))) {
 			await client.query("DELETE FROM family_event_subscription WHERE id=$1", [
 				row.id,
@@ -401,7 +474,7 @@ export async function deliverBoardEvent(
 		}
 		await experimental_validateMcpEventDelivery({
 			event: {
-				...messagePosted,
+				...(occurrence.name === reactionName ? reactionChanged : messagePosted),
 				authorize: (_, ctx) => authorized(ctx.principal, client),
 			},
 			subscription: {

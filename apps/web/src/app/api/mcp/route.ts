@@ -14,6 +14,7 @@ import {
 import {
 	messagePosted,
 	principalFromAuth,
+	reactionChanged,
 	subscriptions,
 	webhookDelivery,
 } from "@/lib/mcp-events";
@@ -56,7 +57,7 @@ const handler = requireMcpAuth(
 		const mcpHandler = createMcpHandler(() => {
 			const server = new McpServer({ name: "family-board", version: "0.1.0" });
 			experimental_registerMcpEvents(server, {
-				events: [messagePosted],
+				events: [messagePosted, reactionChanged],
 				getPrincipal: principalFromAuth,
 				subscriptions,
 				delivery: webhookDelivery,
@@ -100,7 +101,7 @@ const handler = requireMcpAuth(
 				"react_to_message",
 				{
 					description:
-						"Add or remove your own quiet reaction to a Family Board message or reply. Supply a message ID and one standard Unicode emoji. Reactions do not wake subscribed assistants.",
+						"Add or remove your own quiet reaction to a Family Board message or reply. Supply a message ID and one standard Unicode emoji. Only reaction subscriptions for this exact message can be notified.",
 					inputSchema: z.object({
 						id: z.string().min(1).max(200),
 						emoji: reactionSchema,

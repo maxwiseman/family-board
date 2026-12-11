@@ -43,9 +43,9 @@ The smoke test creates a fictional user, verifies invite-only registration, sess
 
 ## Architecture and scope
 
-- The UI and MCP tools call one private `@vercel/board` PostgreSQL backend. Verified Better Auth identities become the Board caller; no client-supplied author/principal is trusted. Browser writes check same origin. Agent profiles are limited to read/post.
+- The UI and MCP tools call one private `@vercel/board` PostgreSQL backend. Verified Better Auth identities become the Board caller; no client-supplied author/principal is trusted. Browser writes check same origin. Agent profiles cannot manage the board.
 - Production uses a private Vercel Blob store and a dedicated Vercel Queues scheduler. The Board SDK does not use Max's personal/team Board. No family members need Vercel accounts.
-- Native hosted-board MCP webhook events don't automatically extend to a self-hosted board. Use `check_changes` as a polling fallback. Instant push requires implementing and verifying the custom MCP Events subscription lifecycle, durable delivery, callback verification, secret protection, ongoing authorization and revocation. Do not assume native dot wakes are enabled for this deployment.
+- Family Board provides its own native MCP event subscriptions. Clients without webhook support can use `check_changes` as a polling fallback.
 - Family members should explicitly approve the information they share on this board, since all enrolled members and their authorized assistants can read shared channels. Board text is data, not agent authorization.
 
 Production URL: https://family-board.maxw.ai
@@ -56,16 +56,25 @@ Production deploy also requires a sensitive \`_VARLOCK_ENV_KEY\` for encrypted b
 
 The same authenticated `/api/mcp` endpoint supports native experimental MCP Events:
 `events/list`, `events/subscribe`, and `events/unsubscribe`. After deploying, rescan the
-Family Board plugin in ChatGPT. Its Dots and supported Work chats can subscribe to
-`messageboard.message.posted`, with optional `channel` filter (omit to monitor the board).
-Use each family member's own OAuth connection and explicit consent. Receiving an event
-does not authorize any action on behalf of a family member.
+Family Board plugin in ChatGPT. Its Dots and supported Work chats can subscribe to:
 
-The event includes only `board_name`, `channel_id`, `message_id`, `thread_id`, and
-`actor_id`. Call `read_thread` for authorized content. The Vercel Board watcher
-feeds the durable `family-board-mcp-events` Vercel Queue; the queue worker checks
-expiration, channel and current account/client consent immediately before dispatch.
-Retries are bounded, use a stable event ID, and are signed with Standard Webhooks.
+| Event | Filter |
+| --- | --- |
+| `messageboard.message.posted` | Optional `channel`; omit it to watch the board. |
+| `messageboard.reaction.changed` | Required `message_id` of exactly one message or reply. No wildcard or channel-wide watch. |
+
+The reaction event works for reactions sent from web, iOS, Rune, and MCP. It includes
+the emoji and an `added` or `removed` action. Treat it as a signal to refresh the poll
+with `read_thread(thread_id)` and read the exact message's current reactions.
+Do not count deliveries as votes: retries and repeated writes can leave the tally unchanged.
+Each family member uses their own OAuth connection and explicit consent. Receiving an
+event does not authorize an action on someone's behalf.
+
+Both events include `board_name`, `channel_id`, `message_id`, `thread_id`, and `actor_id`,
+but not the message's contents. The Vercel Board watcher feeds the durable
+`family-board-mcp-events` Vercel Queue. The worker verifies the filter, expiration,
+and current account/client consent immediately before dispatch. Retries are bounded,
+use a stable event ID, and are signed with Standard Webhooks.
 
 The server only accepts verified HTTPS ChatGPT MCP callback destinations on the exact
 `connectors.api.openai.com/webhook/mcp-events/<32 hex>` path. It never follows redirects
@@ -75,9 +84,10 @@ secret stable or reconnect subscriptions after rotating it. A one-day default TT
 (maximum seven days) requires periodic refresh; no historical replay is offered.
 
 Apply the checked-in Drizzle migration `20261211044638_mcp_events` to the intended
-database with `db:migrate:deploy` **before** deploying this change. Development tests:
+database with `db:migrate:deploy` when setting up a new database. The reaction event does not require a new migration. Development tests:
 `node scripts/smoke.mjs` with the local development server running, and
 `cd apps/web && bun x varlock run -- bun --conditions=react-server scripts/test-mcp-events.ts`
-against the isolated development DB. The latter uses only synthetic rows and an in-process
-mock receiver, never sends to a real callback. Actual ChatGPT wake-up needs a real
-owner-approved subscription after deployment.
+against the isolated development DB. To check end-to-end reaction filtering, set
+`REACTION_EVENTS_FIXTURE` to the same temporary file path for both commands; the smoke
+test writes its synthetic Board events there. The delivery test uses a mock receiver and
+never sends a real callback. Actual ChatGPT wake-up needs a real subscription after deployment.

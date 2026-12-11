@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 const env = Object.fromEntries(
   readFileSync(new URL("../apps/web/.env", import.meta.url), "utf-8")
     .trim()
@@ -179,13 +179,59 @@ const discoverBody=await discover.text();
 assert.equal(discover.status,200,discoverBody);
 const d=JSON.parse(discoverBody);
 assert.ok(d.result?.capabilities?.events,"Modern discovery advertises events");
+const reactionEvent = events.events.find(e => e.name === "messageboard.reaction.changed");
+assert.ok(reactionEvent?.delivery.includes("webhook"));
+assert.deepEqual(reactionEvent.inputSchema.required, ["message_id"]);
+assert.equal(reactionEvent.inputSchema.additionalProperties, false);
+const rejectedSubscription = async (name, args) => {
 const rejectCallback=await request("/api/mcp",{
  method:"POST",
  headers:{"content-type":"application/json",accept:"application/json, text/event-stream",authorization:"Bearer "+token.access_token,"mcp-protocol-version":"2025-06-18"},
  body:JSON.stringify({jsonrpc:"2.0",id:3,method:"events/subscribe",params:{
- name:"messageboard.message.posted",arguments:{channel},delivery:{mode:"webhook",url:"https://example.test/callback",secret:"whsec_"+randomBytes(32).toString("base64")},cursor:null}})
+ name,arguments:args,delivery:{mode:"webhook",url:"https://example.test/callback",secret:"whsec_"+randomBytes(32).toString("base64")},cursor:null}})
 });
 const rejectedRaw=await rejectCallback.text();
 const rejected=rejectedRaw.startsWith("event:")?JSON.parse(rejectedRaw.split("\n").find(line=>line.startsWith("data:")).slice(5)):JSON.parse(rejectedRaw);
-assert.equal(rejected.error?.code,-32012,"Unapproved callback provider rejected before network request");
+return rejected.error?.code;
+};
+assert.equal(await rejectedSubscription("messageboard.message.posted", {channel}), -32012);
+assert.equal(await rejectedSubscription(reactionEvent.name, {}), -32602, "A poll message is required");
+assert.equal(await rejectedSubscription(reactionEvent.name, {channel}), -32602, "No board-wide or channel-wide reaction subscriptions");
+assert.equal(await rejectedSubscription(reactionEvent.name, {message_id: reply.id}), -32012, "A valid filter still requires an approved receiver");
 console.log("PASS: legacy and modern event discovery, event schema, and strict callback rejection.");
+
+
+// Web, iOS, and Rune all use the same reaction route. Native clients use a bearer session.
+const signIn = await request("/api/auth/sign-in/email", {
+  method: "POST", headers, body: signup,
+});
+assert.equal(signIn.status, 200);
+const nativeToken = signIn.headers.get("set-auth-token");
+assert.ok(nativeToken, "native sign-in returns a bearer session");
+const runNative = async (id, emoji, remove = false) => {
+  const response = await request(reactionPath(id), {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: "Bearer " + nativeToken },
+    body: JSON.stringify({emoji, remove}),
+  });
+  assert.equal(response.status, 200);
+};
+const readChanges = async (after) => JSON.parse((await toolCall("tools/call", {
+  name: "check_changes", arguments: { channel, after },
+})).content[0].text);
+const cursor = (await readChanges()).cursor;
+await runNative(reply.id, "🧑🏽‍🚀");
+await runNative(post.id, "👍");
+await runNative(reply.id, "🧑🏽‍🚀", true);
+const actualEvents = (await readChanges(cursor)).events.filter(e => e.type.startsWith("reaction."));
+assert.deepEqual(actualEvents.map(e => [e.type, e.message.id, e.message.re]), [
+  ["reaction.added", reply.id, post.id],
+  ["reaction.added", post.id, null],
+  ["reaction.removed", reply.id, post.id],
+]);
+assert.ok(actualEvents.every(e => e.payload.by.actor === actualEvents[0].payload.by.actor));
+await runNative(post.id, "👍", true);
+if (process.env.REACTION_EVENTS_FIXTURE) {
+  writeFileSync(process.env.REACTION_EVENTS_FIXTURE, JSON.stringify(actualEvents), { mode: 0o600 });
+}
+console.log("PASS: native bearer reaction writes generate the expected Board events for roots and replies.");

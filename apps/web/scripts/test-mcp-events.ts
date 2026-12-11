@@ -1,6 +1,12 @@
 // Synthetic lifecycle tests for the isolated dev database. No external webhook is called.
 import assert from "node:assert/strict";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import type { BoardEventView } from "@vercel/board";
+import type {
+	ExperimentalMcpEventContext,
+	ExperimentalMcpSubscriptionKey,
+} from "mcp-handler";
 import { Pool } from "pg";
 import { Webhook } from "standardwebhooks";
 import { ENV } from "../src/env.server";
@@ -14,14 +20,13 @@ import {
 } from "../src/lib/event-webhook";
 import {
 	deliverBoardEvent,
+	enqueueBoardEvent,
 	messagePosted,
+	occurrenceFromBoard,
+	reactionChanged,
 	subscriptions,
 	webhookDelivery,
 } from "../src/lib/mcp-events";
-import type {
-	ExperimentalMcpEventContext,
-	ExperimentalMcpSubscriptionKey,
-} from "mcp-handler";
 
 assert.equal(new URL(ENV.BETTER_AUTH_URL).hostname, "localhost");
 assert.equal(
@@ -170,6 +175,95 @@ try {
 	await subscriptions.remove(key, context);
 	await deliverBoardEvent({ subscriptionId: key.id, occurrence }, fakeReceiver);
 	assert.equal(deliveries, 1, "Cancellation gates queued events");
+	const fixture = process.env.REACTION_EVENTS_FIXTURE;
+	if (fixture) {
+		// Real Board events from the isolated browser/native HTTP smoke test.
+		const [add, unrelated, remove] = JSON.parse(
+			readFileSync(fixture, "utf8"),
+		) as [BoardEventView, BoardEventView, BoardEventView];
+		const id = add.message?.id;
+		assert.ok(id);
+		const reactionKey = {
+			...key,
+			id:
+				"sub_" +
+				createHash("sha256")
+					.update(tag + ":poll")
+					.digest("hex"),
+			name: reactionChanged.name,
+			arguments: { message_id: id },
+		};
+		const operation = await subscriptions.prepare(reactionKey, context);
+		await subscriptions.upsert(
+			{ ...grant, ...reactionKey },
+			context,
+			operation,
+		);
+
+		const reactionDeliveries: unknown[] = [];
+		const publish = async (event: BoardEventView) => {
+			const active = {
+				...event,
+				createdAt: new Date(Date.now() + 1000).toISOString(),
+			};
+			await enqueueBoardEvent(active, async (delivery) => {
+				assert.equal(delivery.subscriptionId, reactionKey.id);
+				await deliverBoardEvent(delivery, async (url, packet) => {
+					assert.equal(url, callback);
+					assert.equal(packet.headers["X-MCP-Subscription-Id"], reactionKey.id);
+					const actual = new Webhook(secret).verify(
+						packet.body,
+						packet.headers,
+					);
+					assert.deepEqual(actual, occurrenceFromBoard(active));
+					reactionDeliveries.push(actual);
+					return { status: 200, body: "" };
+				});
+			});
+		};
+		await publish(add);
+		await publish(unrelated);
+		await publish(remove);
+		const added = occurrenceFromBoard(add);
+		assert.ok(added?.name === reactionChanged.name && "emoji" in added.data);
+		assert.equal(added.data.emoji, "🧑🏽‍🚀");
+		assert.equal(added.data.thread_id, add.message?.re);
+		assert.equal(added.data.message_id, id);
+		assert.equal(added.data.actor_id, add.actor?.id);
+		assert.notEqual(added.eventId, occurrenceFromBoard(remove)?.eventId);
+		assert.equal(
+			reactionDeliveries.length,
+			2,
+			"Only the target sends add/remove events",
+		);
+		const ignored = async () =>
+			assert.fail("Wrong message or event must not be sent");
+		await deliverBoardEvent(
+			{
+				subscriptionId: reactionKey.id,
+				occurrence: {
+					...occurrenceFromBoard(unrelated),
+					timestamp: new Date(Date.now() + 1000).toISOString(),
+				},
+			},
+			ignored,
+		);
+		await deliverBoardEvent(
+			{ subscriptionId: reactionKey.id, occurrence },
+			ignored,
+		);
+		await subscriptions.remove(reactionKey, context);
+		await publish(add);
+		assert.equal(
+			reactionDeliveries.length,
+			2,
+			"Cancelling stops live reaction deliveries",
+		);
+		console.log(
+			"PASS: real Board events map to signed add/remove wakes; exact message filter at enqueue and send.",
+		);
+	}
+
 	await new Promise((resolve) => setTimeout(resolve, 2100));
 	const second = await subscriptions.prepare(key, context);
 	await subscriptions.remove(key, context);
