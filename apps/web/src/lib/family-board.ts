@@ -61,7 +61,8 @@ export const boardServer = board({
 	backend: postgres({
 		connectionString: ENV.DATABASE_URL,
 		max: 3,
-		autoMigrate: true,
+		// Production schemas are prepared by the migration owner, not the runtime login.
+		autoMigrate: !process.env.VERCEL,
 		// Vercel Blob in deployments; a folder on disk for local dev without a Blob token.
 		blob:
 			process.env.VERCEL || process.env.BLOB_READ_WRITE_TOKEN
