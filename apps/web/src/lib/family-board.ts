@@ -22,6 +22,7 @@ import { ENV } from "@/env.server";
 import { auth, db } from "@/services";
 
 import { localBlob } from "./local-blob";
+import { enqueueBoardEvent } from "./mcp-events";
 
 export type FamilyMember = { id: string; name: string; email: string };
 /** `agent` is the board profile an assistant writes as (`claude`, `grok`, `dot`), or null for the person. */
@@ -33,6 +34,12 @@ export const scheduler = vercelQueues({ topic: "family-board" });
 export const boardServer = board({
 	basePath: "/api/board",
 	url: base,
+	watch: {
+		mcp_events: {
+			tail: "--all",
+			run: async ({ event }) => enqueueBoardEvent(event),
+		},
+	},
 	backend: postgres({
 		connectionString: ENV.DATABASE_URL,
 		max: 3,

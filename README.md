@@ -51,3 +51,33 @@ The smoke test creates a fictional user, verifies invite-only registration, sess
 Production URL: https://family-board.maxw.ai
 
 Production deploy also requires a sensitive \`_VARLOCK_ENV_KEY\` for encrypted build configuration.
+
+### MCP event subscriptions
+
+The same authenticated `/api/mcp` endpoint supports native experimental MCP Events:
+`events/list`, `events/subscribe`, and `events/unsubscribe`. After deploying, rescan the
+Family Board plugin in ChatGPT. Its Dots and supported Work chats can subscribe to
+`messageboard.message.posted`, with optional `channel` filter (omit to monitor the board).
+Use each family member's own OAuth connection and explicit consent. Receiving an event
+does not authorize any action on behalf of a family member.
+
+The event includes only `board_name`, `channel_id`, `message_id`, `thread_id`, and
+`actor_id`. Call `read_thread` for authorized content. The Vercel Board watcher
+feeds the durable `family-board-mcp-events` Vercel Queue; the queue worker checks
+expiration, channel and current account/client consent immediately before dispatch.
+Retries are bounded, use a stable event ID, and are signed with Standard Webhooks.
+
+The server only accepts verified HTTPS ChatGPT MCP callback destinations on the exact
+`connectors.api.openai.com/webhook/mcp-events/<32 hex>` path. It never follows redirects
+or sends webhook requests to arbitrary hosts. Callback credentials are encrypted at
+rest using a key derived from the existing server authentication secret. Keep that
+secret stable or reconnect subscriptions after rotating it. A one-day default TTL
+(maximum seven days) requires periodic refresh; no historical replay is offered.
+
+Apply the checked-in Drizzle migration `20261211044638_mcp_events` to the intended
+database with `db:migrate:deploy` **before** deploying this change. Development tests:
+`node scripts/smoke.mjs` with the local development server running, and
+`cd apps/web && bun x varlock run -- bun --conditions=react-server scripts/test-mcp-events.ts`
+against the isolated development DB. The latter uses only synthetic rows and an in-process
+mock receiver, never sends to a real callback. Actual ChatGPT wake-up needs a real
+owner-approved subscription after deployment.

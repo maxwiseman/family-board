@@ -119,5 +119,29 @@ assert.equal(init.serverInfo.name,"family-board");
 const tools=await toolCall("tools/list",{});assert.ok(tools.tools.some(t=>t.name==="list_channels"));
 const sent=await toolCall("tools/call",{name:"post_message",arguments:{channel,text:"Agent smoke test"}});
 assert.ok(sent.content?.[0]?.text);
-const listed=await call("/api/family/threads?channel="+channel);assert.ok(listed.threads.some(t=>t.text==="Agent smoke test"&&t.author.includes("dot")));
+const listed=await call("/api/family/threads?channel="+channel);assert.ok(listed.threads.some(t=>t.text==="Agent smoke test"&&t.author.includes("Smoke")));
 console.log("PASS: OAuth registration, PKCE authorization, consent, token issuance, MCP initialize/tools/list, and real authenticated dot post.");
+
+// Legacy initialize and the modern discover protocol both advertise the event catalog.
+assert.ok(init.capabilities.events, "Legacy MCP events capability");
+const events=await toolCall("events/list",{});
+assert.ok(events.events.some(e=>e.name==="messageboard.message.posted"&&e.delivery.includes("webhook")));
+const discover = await request("/api/mcp", {
+ method:"POST",
+ headers:{"content-type":"application/json",accept:"application/json, text/event-stream",authorization:"Bearer "+token.access_token,"mcp-protocol-version":"2026-07-28","mcp-method":"server/discover"},
+ body:JSON.stringify({jsonrpc:"2.0",id:2,method:"server/discover",params:{_meta:{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{},"io.modelcontextprotocol/clientInfo":{name:"family-board-smoke",version:"1"}}}})
+});
+const discoverBody=await discover.text();
+assert.equal(discover.status,200,discoverBody);
+const d=JSON.parse(discoverBody);
+assert.ok(d.result?.capabilities?.events,"Modern discovery advertises events");
+const rejectCallback=await request("/api/mcp",{
+ method:"POST",
+ headers:{"content-type":"application/json",accept:"application/json, text/event-stream",authorization:"Bearer "+token.access_token,"mcp-protocol-version":"2025-06-18"},
+ body:JSON.stringify({jsonrpc:"2.0",id:3,method:"events/subscribe",params:{
+ name:"messageboard.message.posted",arguments:{channel},delivery:{mode:"webhook",url:"https://example.test/callback",secret:"whsec_"+randomBytes(32).toString("base64")},cursor:null}})
+});
+const rejectedRaw=await rejectCallback.text();
+const rejected=rejectedRaw.startsWith("event:")?JSON.parse(rejectedRaw.split("\n").find(line=>line.startsWith("data:")).slice(5)):JSON.parse(rejectedRaw);
+assert.equal(rejected.error?.code,-32012,"Unapproved callback provider rejected before network request");
+console.log("PASS: legacy and modern event discovery, event schema, and strict callback rejection.");

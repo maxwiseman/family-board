@@ -2,6 +2,13 @@ import { requireMcpAuth } from "@better-auth/mcp";
 import { oauthClient, user } from "@family-board/db/schema/auth";
 import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
 import { eq } from "drizzle-orm";
+import { experimental_registerMcpEvents } from "mcp-handler";
+import {
+	messagePosted,
+	principalFromAuth,
+	subscriptions,
+	webhookDelivery,
+} from "@/lib/mcp-events";
 import { z } from "zod";
 
 import { ENV } from "@/env.server";
@@ -34,7 +41,7 @@ const handler = requireMcpAuth(
 					? claims.client_id
 					: null;
 		// A disconnected assistant stops at once, even while its short-lived token is still valid.
-		if (clientId && !(await hasConsent(member.id, clientId))) {
+		if (!clientId || !(await hasConsent(member.id, clientId))) {
 			return new Response("Forbidden", { status: 403 });
 		}
 		const [client] = clientId
@@ -48,6 +55,17 @@ const handler = requireMcpAuth(
 
 		const mcpHandler = createMcpHandler(() => {
 			const server = new McpServer({ name: "family-board", version: "0.1.0" });
+			experimental_registerMcpEvents(server, {
+				events: [messagePosted],
+				getPrincipal: principalFromAuth,
+				subscriptions,
+				delivery: webhookDelivery,
+				ttl: {
+					minMs: 60_000,
+					defaultMs: 24 * 60 * 60_000,
+					maxMs: 7 * 24 * 60 * 60_000,
+				},
+			});
 			const board = familyBoard(member, agent);
 			const respond = (data: unknown) => ({
 				content: [{ type: "text" as const, text: JSON.stringify(data) }],
@@ -307,7 +325,16 @@ const handler = requireMcpAuth(
 			);
 			return server;
 		});
-		return mcpHandler.fetch(request);
+		return mcpHandler.fetch(request, {
+			authInfo: {
+				token:
+					request.headers.get("authorization")?.replace(/^Bearer /i, "") ?? "",
+				clientId,
+				scopes: ["family:board"],
+				expiresAt: typeof claims.exp === "number" ? claims.exp : undefined,
+				extra: { memberId: member.id },
+			},
+		});
 	},
 	{ resource, requiredScopes: ["family:board"] },
 );

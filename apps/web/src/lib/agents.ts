@@ -5,7 +5,10 @@ import {
 	oauthConsent,
 	oauthRefreshToken,
 } from "@family-board/db/schema/auth";
-import { agentProfile } from "@family-board/db/schema/family";
+import {
+	agentProfile,
+	eventSubscription,
+} from "@family-board/db/schema/family";
 import { and, desc, eq, max, sql } from "drizzle-orm";
 
 import { db } from "@/services";
@@ -77,7 +80,7 @@ export async function listAgents(userId: string) {
  * Access tokens are short-lived JWTs; the MCP route also refuses any client without consent.
  */
 export async function revokeAgent(userId: string, clientId: string) {
-	await db.transaction(async (tx) => {
+	{
 		const forClient = <T extends { userId: unknown; clientId: unknown }>(
 			table: T,
 		) =>
@@ -85,10 +88,21 @@ export async function revokeAgent(userId: string, clientId: string) {
 				eq(table.userId as typeof oauthConsent.userId, userId),
 				eq(table.clientId as typeof oauthConsent.clientId, clientId),
 			);
-		await tx.delete(oauthAccessToken).where(forClient(oauthAccessToken));
-		await tx.delete(oauthRefreshToken).where(forClient(oauthRefreshToken));
-		await tx.delete(oauthConsent).where(forClient(oauthConsent));
-	});
+		// The Neon HTTP driver supports atomic batches, not interactive transactions.
+		await db.batch([
+			db
+				.delete(eventSubscription)
+				.where(
+					and(
+						eq(eventSubscription.userId, userId),
+						eq(eventSubscription.clientId, clientId),
+					),
+				),
+			db.delete(oauthAccessToken).where(forClient(oauthAccessToken)),
+			db.delete(oauthRefreshToken).where(forClient(oauthRefreshToken)),
+			db.delete(oauthConsent).where(forClient(oauthConsent)),
+		]);
+	}
 }
 
 /** Whether a member still allows a client: revoked connections stop working at once. */

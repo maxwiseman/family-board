@@ -2,7 +2,20 @@
   "functions": {
     "src/app/api/board-scheduler/route.ts": {
       "experimentalTriggers": [
-        { "type": "queue/v2beta", "topic": "family-board", "retryAfterSeconds": 30 }
+        {
+          "type": "queue/v2beta",
+          "topic": "family-board",
+          "retryAfterSeconds": 30
+        }
+      ]
+    },
+    "src/app/api/mcp-event-delivery/route.ts": {
+      "experimentalTriggers": [
+        {
+          "type": "queue/v2beta",
+          "topic": "family-board-mcp-events",
+          "retryAfterSeconds": 30
+        }
       ]
     }
   }
