@@ -1081,6 +1081,10 @@ fn message_row(
         if hovered && (allow_open_thread || !s.reaction_pending.contains(&msg.id)) {
             let mut action_bar = row()
                 .key(format!("msg-actions-{}", msg.id))
+                // Make padding and inter-button gaps participate in the parent's hover chain.
+                // Scroll input still belongs to the chat viewport.
+                .hit()
+                .wheel_passes_below()
                 .padding(3.0)
                 .gap(2.0)
                 .center_y()
@@ -1982,7 +1986,7 @@ fn thread_panel(s: &AppState, thread_id: &str, th: &BoardTheme, kit: &Kit) -> El
         .key(format!("thread-scroll-{thread_id}"))
         .w_full()
         .h_full()
-        .scroll(ScrollSpec { stick_bottom: false })
+        .scroll(ScrollSpec::stick_bottom())
         .child(body_content);
 
     let mentions = s.mention_suggestions(&s.thread_composer.text);
@@ -2601,6 +2605,9 @@ fn modal_overlay(s: &AppState, th: &BoardTheme, kit: &Kit) -> El {
 
 #[cfg(test)]
 mod reaction_ui_tests {
+    use crate::state::BgEvent;
+    use crate::models::ThreadDetail;
+
     use super::*;
     use rune::{Env, Runtime};
 
@@ -2619,6 +2626,36 @@ mod reaction_ui_tests {
             root = root.child(modal_overlay(s, &theme, &kit));
         }
         root
+    }
+
+    #[test]
+    fn hover_toolbar_stays_visible_through_button_gaps_and_padding() {
+        let mut runtime = Runtime::new(
+            AppState::new(true),
+            test_view,
+            (640.0, 420.0),
+            Env::new(false, 1.0),
+        );
+        runtime.frame(0.0);
+        let (x, y) = runtime.find("msg-inner-7").unwrap();
+        runtime.pointer_move(x, y);
+        runtime.frame(0.016);
+        let (toolbar, _) = runtime.presented("msg-actions-7").unwrap();
+        let (left, _) = runtime.presented("quick-reaction-7-👍").unwrap();
+        let (right, _) = runtime.presented("quick-reaction-7-❤️").unwrap();
+        let gap = (left[0] + left[2] + right[0]) / 2.0;
+        let above_row = toolbar[1] + 10.0;
+        for x in [left[0] + left[2] / 2.0, gap, right[0] + right[2] / 2.0] {
+            runtime.pointer_move(x, above_row);
+            runtime.frame(0.016);
+            assert!(runtime.find("msg-actions-7").is_some());
+        }
+        runtime.pointer_move(toolbar[0] + 2.0, above_row);
+        runtime.frame(0.016);
+        assert!(runtime.find("msg-actions-7").is_some());
+        runtime.pointer_move(8.0, 8.0);
+        runtime.frame(0.016);
+        assert!(runtime.find("msg-actions-7").is_none());
     }
 
     #[test]
@@ -2657,5 +2694,79 @@ mod reaction_ui_tests {
         runtime.click("msg-react-btn-r1");
         runtime.click("reaction-option-🔥");
         assert!(runtime.find("reaction-r1-🔥").is_some());
+    }
+
+    #[test]
+    fn feed_and_thread_follow_live_messages_only_when_at_the_bottom() {
+        for thread in [false, true] {
+            let mut state = AppState::new(true);
+            let messages: Vec<_> = (0..36)
+                .map(|i| {
+                    let mut message = state.threads["7"].replies[0].clone();
+                    message.id = format!("synthetic-{i}");
+                    message.text = format!("Synthetic message {i}");
+                    message
+                })
+                .collect();
+            if thread {
+                state.open_thread("7".into());
+                state.threads.get_mut("7").unwrap().replies = messages.clone();
+            } else {
+                state.feeds.insert("general".into(), messages.clone());
+            }
+            let mut runtime = Runtime::new(state, view, (1180.0, 740.0), Env::new(false, 1.0));
+            runtime.frame(0.0);
+            let key = if thread { "thread-scroll-7" } else { "feed-scroll-general" };
+            let (x, y) = runtime.find(key).unwrap();
+            assert!(runtime.scroll_max_f64(key).unwrap().1 > 100.0, "{key} must overflow");
+            assert_eq!(runtime.scroll_at_bottom(key), Some(true), "{key} opens at bottom");
+
+            let push = |runtime: &mut Runtime<AppState>, index: usize| {
+                runtime.update(|state, _| {
+                    let mut updated = if thread {
+                        state.threads["7"].replies.clone()
+                    } else {
+                        state.feeds["general"].clone()
+                    };
+                    let mut message = messages[0].clone();
+                    message.id = format!("incoming-{index}");
+                    updated.push(message);
+                    let event = if thread {
+                        BgEvent::Thread {
+                            id: "7".into(),
+                            result: Ok(ThreadDetail {
+                                message: state.threads["7"].message.clone(),
+                                replies: updated,
+                            }),
+                        }
+                    } else {
+                        BgEvent::Feed {
+                            channel: "general".into(),
+                            result: Ok(updated),
+                        }
+                    };
+                    state.tx.send(event).unwrap();
+                    state.poll_events();
+                });
+                runtime.frame(0.016);
+            };
+
+            let before = runtime.scroll_offset_f64(key).unwrap().1;
+            push(&mut runtime, 0);
+            assert_eq!(runtime.scroll_at_bottom(key), Some(true), "{key} follows arrival");
+            assert!(runtime.scroll_offset_f64(key).unwrap().1 > before);
+            runtime.wheel_xy(x, y, 0.0, 160.0);
+            runtime.frame(0.016);
+            assert_eq!(runtime.scroll_at_bottom(key), Some(false), "{key} scrolled up");
+            runtime.wheel_ended();
+            for _ in 0..120 {
+                runtime.frame(0.016);
+            }
+            let reading = runtime.scroll_offset_f64(key).unwrap().1;
+            push(&mut runtime, 1);
+            let after = runtime.scroll_offset_f64(key).unwrap().1;
+            assert!((after - reading).abs() < 1.0, "{key} reading offset {reading} shifted to {after}");
+            assert_eq!(runtime.scroll_at_bottom(key), Some(false), "{key} stays put");
+        }
     }
 }

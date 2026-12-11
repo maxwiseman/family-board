@@ -573,7 +573,11 @@ function ChannelFeed({
 								Date.parse(message.createdAt) - Date.parse(previous.createdAt) <
 									GROUP_WINDOW_MS;
 							return (
-								<MessageScrollerItem key={message.id} messageId={message.id}>
+								<MessageScrollerItem
+									key={message.id}
+									messageId={message.id}
+									allowOverflow
+								>
 									{newDay && (
 										<Marker variant="separator" className="px-3 py-3 text-xs">
 											<MarkerContent className="font-medium">
@@ -626,7 +630,10 @@ function ThreadFeed({
 						)}
 						{thread && (
 							<>
-								<MessageScrollerItem messageId={thread.message.id}>
+								<MessageScrollerItem
+									messageId={thread.message.id}
+									allowOverflow
+								>
 									<MessageRow message={thread.message} />
 								</MessageScrollerItem>
 								<MessageScrollerItem>
@@ -648,7 +655,11 @@ function ThreadFeed({
 											Date.parse(previous.createdAt) <
 											GROUP_WINDOW_MS;
 									return (
-										<MessageScrollerItem key={reply.id} messageId={reply.id}>
+										<MessageScrollerItem
+											key={reply.id}
+											messageId={reply.id}
+											allowOverflow
+										>
 											<MessageRow message={reply} compact={compact} />
 										</MessageScrollerItem>
 									);

@@ -49,6 +49,7 @@ struct ThreadView: View {
             }
             .padding(.bottom, 12)
         }
+        .followChatBottom(lastMessageID: detail.value?.replies.last?.id ?? detail.value?.message.id, loaded: detail.value != nil)
         .scrollDismissesKeyboard(.interactively)
         .overlay {
             if detail.value == nil {

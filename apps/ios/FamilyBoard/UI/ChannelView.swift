@@ -27,7 +27,7 @@ struct ChannelView: View {
             }
             .padding(.bottom, 8)
         }
-        .defaultScrollAnchor(.bottom)
+        .followChatBottom(lastMessageID: messages.last?.id, loaded: feed.value != nil, opensAtBottom: true)
         .scrollDismissesKeyboard(.interactively)
         .overlay {
             if feed.value == nil {

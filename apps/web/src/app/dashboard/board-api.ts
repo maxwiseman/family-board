@@ -155,8 +155,13 @@ export function useBoardQuery<T>(path: string | null, revision: number) {
 		const queryPath: string = path;
 		const controller = new AbortController();
 		let inFlight = false;
+		let reloadQueued = false;
 		async function load() {
-			if (inFlight || controller.signal.aborted) return;
+			if (controller.signal.aborted) return;
+			if (inFlight) {
+				reloadQueued = true;
+				return;
+			}
 			inFlight = true;
 			try {
 				const data = await request<T>(queryPath, { signal: controller.signal });
@@ -178,6 +183,11 @@ export function useBoardQuery<T>(path: string | null, revision: number) {
 				}
 			} finally {
 				inFlight = false;
+				// Don't lose a live update that arrived while an older snapshot was loading.
+				if (reloadQueued && !controller.signal.aborted) {
+					reloadQueued = false;
+					void load();
+				}
 			}
 		}
 		void load();

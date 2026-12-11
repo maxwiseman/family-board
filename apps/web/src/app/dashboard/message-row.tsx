@@ -100,7 +100,7 @@ export function MessageRow({
 				onOpenThread();
 			}}
 			className={cn(
-				"group/row hover:bg-muted/50 pointer-coarse:active:bg-muted/60 gap-3 rounded-2xl px-3 py-1.5 transition-colors",
+				"group/row hover:bg-muted/50 pointer-coarse:active:bg-muted/60 gap-3 rounded-2xl px-3 py-1.5 transition-colors focus-within:z-10 hover:z-10",
 				!compact && "mt-2",
 				active && "bg-muted hover:bg-muted",
 			)}
