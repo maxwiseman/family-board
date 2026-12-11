@@ -240,6 +240,31 @@ impl BoardClient {
         Ok(env.id)
     }
 
+    pub fn edit_message(&self, id: &str, text: &str, revision: u64) -> Result<(), String> {
+        #[derive(Deserialize)]
+        struct EditResponse {
+            ok: bool,
+        }
+        if id.is_empty() || !id.bytes().all(|b| b.is_ascii_digit()) {
+            return Err("Invalid message ID.".into());
+        }
+        let response: EditResponse = self
+            .apply_auth(self.agent().patch(&self.url(&format!("/api/family/threads/{id}"))))
+            .send_json(json!({ "text": text, "revision": revision }))
+            .map_err(|err| match err {
+                ureq::Error::Status(409, _) => {
+                    "This message changed while you were editing. Copy your draft, refresh the board, then reopen the editor.".into()
+                }
+                err => Self::map_err(err),
+            })?
+            .into_json()
+            .map_err(|err| format!("Decode error: {err}"))?;
+        if !response.ok {
+            return Err("The board did not save the edit.".into());
+        }
+        Ok(())
+    }
+
     pub fn react(&self, id: &str, emoji: &str, remove: bool) -> Result<(), String> {
         #[derive(Deserialize)]
         struct ReactionResponse {
@@ -445,6 +470,9 @@ pub fn mock_bundle() -> MockBundle {
         reactions: vec![],
         task,
         created_at: created_at.into(),
+        edited_at: None,
+        revision: Some(0),
+        can_edit: author == "Max Wiseman",
         reply_count: if replies > 0 { Some(replies) } else { None },
     };
 
@@ -472,6 +500,9 @@ pub fn mock_bundle() -> MockBundle {
         reactions: vec![],
         task,
         created_at: created_at.into(),
+        edited_at: None,
+        revision: None,
+        can_edit: false,
         reply_count: None,
     };
 
@@ -778,8 +809,11 @@ mod reaction_tests {
     use std::io::Write;
     use std::net::TcpListener;
 
-    #[test]
-    fn posts_reaction_to_message_with_bearer_session() {
+    fn assert_authenticated_request(
+        method_path: &'static str,
+        expected_body: serde_json::Value,
+        send: impl FnOnce(&BoardClient) -> Result<(), String>,
+    ) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         let server = std::thread::spawn(move || {
@@ -788,7 +822,7 @@ mod reaction_tests {
             let mut reader = BufReader::new(&mut connection);
             let mut start_line = String::new();
             reader.read_line(&mut start_line).unwrap();
-            assert_eq!(start_line.trim(), "POST /api/family/threads/42/reactions HTTP/1.1");
+            assert_eq!(start_line.trim(), method_path);
             let mut content_length = None;
             let mut authorized = false;
             loop {
@@ -811,14 +845,32 @@ mod reaction_tests {
             reader.read_exact(&mut body).unwrap();
             assert_eq!(
                 serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
-                json!({ "emoji": "👩🏽‍💻", "remove": true }),
+                expected_body,
             );
             connection
                 .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 11\r\nConnection: close\r\n\r\n{\"ok\":true}")
                 .unwrap();
         });
         let client = BoardClient::new(format!("http://{address}"), Some("synthetic-test-session".into()));
-        client.react("42", "👩🏽‍💻", true).unwrap();
+        send(&client).unwrap();
         server.join().unwrap();
+    }
+
+    #[test]
+    fn posts_reaction_to_message_with_bearer_session() {
+        assert_authenticated_request(
+            "POST /api/family/threads/42/reactions HTTP/1.1",
+            json!({ "emoji": "👩🏽‍💻", "remove": true }),
+            |client| client.react("42", "👩🏽‍💻", true),
+        );
+    }
+
+    #[test]
+    fn patches_message_text_and_revision_without_attachments() {
+        assert_authenticated_request(
+            "PATCH /api/family/threads/42 HTTP/1.1",
+            json!({ "text": "Corrected text\nNew line", "revision": 6 }),
+            |client| client.edit_message("42", "Corrected text\nNew line", 6),
+        );
     }
 }

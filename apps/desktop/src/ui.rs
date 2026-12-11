@@ -1019,6 +1019,15 @@ fn message_row(
         );
     }
 
+    if msg.edited_at.is_some() && !msg.deleted {
+        content = content.child(
+            text("edited")
+                .key(format!("msg-edited-{}", msg.id))
+                .font(kit.ty.small)
+                .color(th.muted_fg),
+        );
+    }
+
     if !msg.deleted
         && (msg.reactions.iter().any(|item| !item.names.is_empty())
             || s.reaction_errors.contains_key(&msg.id))
@@ -1095,7 +1104,8 @@ fn message_row(
             }
         });
 
-        if hovered && (allow_open_thread || !s.reaction_pending.contains(&msg.id)) {
+        let can_edit = !msg.deleted && msg.can_edit && msg.revision.is_some();
+        if hovered && (can_edit || allow_open_thread || !s.reaction_pending.contains(&msg.id)) {
             let mut action_bar = row()
                 .key(format!("msg-actions-{}", msg.id))
                 // Make padding and inter-button gaps participate in the parent's hover chain.
@@ -1148,6 +1158,31 @@ fn message_row(
                         .on_press(move |s: &mut AppState, tx: &mut Tx| {
                             tx.instant();
                             s.open_reaction_picker(id.clone());
+                            tx.focus("modal-input", true);
+                        }),
+                );
+            }
+            if can_edit {
+                let message = msg.clone();
+                let root = if allow_open_thread {
+                    msg.id.clone()
+                } else {
+                    s.selected_thread.clone().unwrap_or_else(|| msg.id.clone())
+                };
+                action_bar = action_bar.child(
+                    el().key(format!("msg-edit-btn-{}", msg.id))
+                        .h(26.0)
+                        .px(7.0)
+                        .radius(6.0)
+                        .center()
+                        .hover(th.hover)
+                        .cursor(Cursor::Pointer)
+                        .label("Edit message")
+                        .help("Edit message")
+                        .child(text("Edit").font(kit.ty.small_medium).color(th.foreground))
+                        .on_press(move |s: &mut AppState, tx: &mut Tx| {
+                            tx.instant();
+                            s.start_message_edit(&message, root.clone());
                             tx.focus("modal-input", true);
                         }),
                 );
@@ -2514,8 +2549,15 @@ fn modal_overlay(s: &AppState, th: &BoardTheme, kit: &Kit) -> El {
             "Paste an emoji",
             "Add reaction",
         ),
+        ActiveModal::EditMessage { .. } => (
+            "Edit message",
+            "Change the text. Any attachments stay as they are.",
+            "Message text",
+            if s.edit_pending { "Saving…" } else { "Save changes" },
+        ),
         ActiveModal::None => return el(),
     };
+    let editing = matches!(s.modal, ActiveModal::EditMessage { .. });
 
     let mut dialog = col()
         .key("modal-dialog")
@@ -2555,26 +2597,38 @@ fn modal_overlay(s: &AppState, th: &BoardTheme, kit: &Kit) -> El {
             dialog = dialog.child(text(error).font(kit.ty.small).color(th.destructive).wrap());
         }
     }
+    if editing && let Some(error) = &s.edit_error {
+        dialog = dialog.child(text(error).font(kit.ty.small).color(th.destructive).wrap());
+    }
+    let editor = text_input(&s.modal_input, kit.ty.ui)
+        .key("modal-input")
+        .label(title)
+        .placeholder(placeholder, th.muted_fg)
+        .color(th.foreground)
+        .grow(1.0)
+        .on_edit(|s: &mut AppState| &mut s.modal_input);
+    let input = if editing {
+        if s.edit_pending {
+            el().min_h(85.0).child(text("Saving your edit…").font(kit.ty.ui).color(th.muted_fg))
+        } else {
+            auto_grow(editor, 4, 9).w_full().min_w(0.0)
+        }
+    } else {
+        el()
+            .h(38.0)
+            .center_y()
+            .child(editor.on_submit(|s: &mut AppState, _| s.submit_modal()))
+    };
     let dialog = dialog
         .child(
-            row()
+            col()
                 .w_full()
-                .h(38.0)
+                .padding(if editing { 10.0 } else { 0.0 })
                 .px(12.0)
-                .center_y()
                 .radius(10.0)
                 .fill(th.background)
                 .border(1.0, th.input_border)
-                .child(
-                    text_input(&s.modal_input, kit.ty.ui)
-                        .key("modal-input")
-                        .label(title)
-                        .placeholder(placeholder, th.muted_fg)
-                        .color(th.foreground)
-                        .grow(1.0)
-                        .on_edit(|s: &mut AppState| &mut s.modal_input)
-                        .on_submit(|s: &mut AppState, _| s.submit_modal()),
-                ),
+                .child(input),
         )
         .child(
             row()
@@ -2591,7 +2645,7 @@ fn modal_overlay(s: &AppState, th: &BoardTheme, kit: &Kit) -> El {
                         .border(1.0, th.border)
                         .cursor(Cursor::Pointer)
                         .child(text("Cancel").font(kit.ty.small_medium).color(th.foreground))
-                        .on_press(|s: &mut AppState| s.modal = ActiveModal::None),
+                        .on_press(|s: &mut AppState| s.close_modal()),
                 )
                 .child(
                     el().key("modal-submit")
@@ -2610,13 +2664,14 @@ fn modal_overlay(s: &AppState, th: &BoardTheme, kit: &Kit) -> El {
                 ),
         );
 
-    el().key("modal-scrim")
+    let scrim = el().key("modal-scrim")
         .absolute(0.0, 0.0)
         .w_full()
         .h_full()
         .center()
         .fill(th.scrim)
-        .child(dialog)
+        .child(dialog);
+    if editing { scrim.hit() } else { scrim }
 }
 
 #[cfg(test)]
@@ -2776,6 +2831,42 @@ mod reaction_ui_tests {
         runtime.click("msg-react-btn-r1");
         runtime.click("reaction-option-🔥");
         assert!(runtime.find("reaction-r1-🔥").is_some());
+    }
+
+    #[test]
+    fn hover_editor_saves_own_posts_and_replies_but_is_hidden_for_other_authors() {
+        let mut state = AppState::new(true);
+        state.selected_thread = Some("7".into());
+        let mut runtime = Runtime::new(state, test_view, (640.0, 420.0), Env::new(false, 1.0));
+        runtime.frame(0.0);
+        let (x, y) = runtime.find("msg-inner-r1").unwrap();
+        runtime.pointer_move(x, y);
+        runtime.frame(0.016);
+        assert!(runtime.find("msg-react-btn-r1").is_some());
+        assert!(runtime.find("msg-edit-btn-r1").is_none());
+
+        // The alternate fixture is an authored reply, as marked by the server.
+        runtime.state.threads.get_mut("7").unwrap().replies[0].can_edit = true;
+        runtime.frame(0.016);
+        runtime.click("msg-edit-btn-r1");
+        assert_eq!(runtime.state.modal_input.text, "I'll take it.");
+        runtime.state.modal_input = TextEdit::new(" ");
+        runtime.click("modal-submit");
+        assert_eq!(runtime.state.edit_error.as_deref(), Some("Write a message before saving."));
+        runtime.state.modal_input = TextEdit::new("I'll take it tomorrow.");
+        runtime.click("modal-submit");
+        assert_eq!(runtime.state.threads["7"].replies[0].text, "I'll take it tomorrow.");
+        assert!(runtime.find("msg-edited-r1").is_some());
+
+        let (x, y) = runtime.find("msg-inner-7").unwrap();
+        runtime.pointer_move(x, y);
+        runtime.frame(0.016);
+        runtime.click("msg-edit-btn-7");
+        assert_eq!(runtime.state.modal_input.text, "Pick up groceries for Sunday tacos");
+        runtime.state.modal_input = TextEdit::new("Pick up groceries for Saturday tacos");
+        runtime.click("modal-submit");
+        assert_eq!(runtime.state.threads["7"].message.text, "Pick up groceries for Saturday tacos");
+        assert!(runtime.find("msg-edited-7").is_some());
     }
 
     #[test]

@@ -23,6 +23,7 @@ protocol BoardService: Sendable {
     func thread(id: String) async throws -> ThreadDetail
     func post(channel: String, text: String, attachments: [String]) async throws -> String
     func reply(to id: String, text: String, attachments: [String]) async throws -> String
+    func edit(id: String, text: String, revision: Int) async throws
     func tasks() async throws -> [Message]
     func react(to id: String, emoji: String, remove: Bool) async throws
     func createTask(channel: String, text: String) async throws -> String
@@ -135,6 +136,18 @@ nonisolated struct LiveBoardService: BoardService {
 
     func reply(to id: String, text: String, attachments: [String]) async throws -> String {
         try await post("/api/family/threads/\(Self.encode(id))", PostBody(channel: nil, text: text, attachments: attachments), as: CreatedResponse.self).id
+    }
+
+    private struct EditBody: Encodable {
+        let text: String
+        let revision: Int
+    }
+
+    func edit(id: String, text: String, revision: Int) async throws {
+        _ = try await send(try request(
+            "/api/family/threads/\(Self.encode(id))", method: "PATCH",
+            json: EditBody(text: text, revision: revision)
+        ))
     }
 
     private struct ReactionBody: Encodable {

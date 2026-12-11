@@ -25,7 +25,7 @@ fn init() -> AppState {
 fn on_key(s: &mut AppState, ev: &KeyEvent, _: &mut Tx) -> bool {
     if matches!(ev.key, Key::Escape) {
         if s.modal != ActiveModal::None {
-            s.modal = ActiveModal::None;
+            s.close_modal();
             return true;
         }
         if s.selected_thread.is_some() {

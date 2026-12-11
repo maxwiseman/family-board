@@ -9,6 +9,7 @@ struct MessageRow: View {
     @State private var error: String?
     @State private var reactionBusy = false
     @State private var askingForEmoji = false
+    @State private var editingMessage: Message?
     @State private var customEmoji = ""
 
     private let quickReactions = ["👍", "❤️", "😂", "🎉", "👀", "🙏"]
@@ -87,6 +88,12 @@ struct MessageRow: View {
                         .textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
                 }
+                if message.editedAt != nil && message.deleted != true {
+                    Text("edited")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .accessibilityLabel("Edited message")
+                }
                 if let attachments = message.attachments, !attachments.isEmpty {
                     AttachmentsView(attachments: attachments)
                 }
@@ -131,7 +138,17 @@ struct MessageRow: View {
         } message: {
             Text("Choose one emoji using your keyboard, or paste it here.")
         }
+        .sheet(item: $editingMessage) { original in
+            if let revision = original.revision {
+                MessageEditSheet(message: original) { text in
+                    try await store.edit(text, message: original, revision: revision, threadID: threadID)
+                }
+            }
+        }
         .contextMenu {
+            if message.canEdit == true, message.revision != nil, message.deleted != true {
+                Button("Edit Message", systemImage: "pencil") { editingMessage = message }
+            }
             if message.deleted != true {
                 Button("Add Reaction…", systemImage: "face.smiling") {
                     showEmojiEntry()
@@ -264,6 +281,85 @@ struct MessageRow: View {
         // A named agent says what it is on long-press, like the web app's tooltip.
         .accessibilityElement(children: .combine)
         .accessibilityHint(message.agentName.map { "\($0) from \(Agents.label(message.agent ?? ""))" } ?? "")
+    }
+}
+
+private struct MessageEditSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @FocusState private var focused: Bool
+    @State private var draft: String
+    @State private var saving = false
+    @State private var conflicted = false
+    @State private var error: String?
+    private let original: Message
+    private let save: (String) async throws -> Void
+
+    init(message: Message, save: @escaping (String) async throws -> Void) {
+        original = message
+        _draft = State(initialValue: message.text)
+        self.save = save
+    }
+
+    private var text: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var tooLong: Bool { text.utf16.count > 10_000 }
+    private var canSave: Bool {
+        !saving && !conflicted && !tooLong && !text.isEmpty && text != original.text
+    }
+
+    var body: some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 12) {
+                TextEditor(text: $draft)
+                    .focused($focused)
+                    .accessibilityLabel("Message text")
+                    .disabled(saving)
+                if tooLong {
+                    Text("Messages can be up to 10,000 characters.")
+                        .font(.footnote)
+                        .foregroundStyle(.red)
+                } else if let error {
+                    Text(error)
+                        .font(.footnote)
+                        .foregroundStyle(.red)
+                }
+                if conflicted {
+                    Button("Copy Draft", systemImage: "doc.on.doc") {
+                        UIPasteboard.general.string = draft
+                    }
+                    .font(.footnote)
+                }
+            }
+            .padding()
+            .navigationTitle("Edit Message")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel", role: .cancel) { dismiss() }.disabled(saving)
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") { submit() }.disabled(!canSave)
+                }
+            }
+            .task { focused = true }
+        }
+        .interactiveDismissDisabled(saving)
+    }
+
+    private func submit() {
+        guard canSave else { return }
+        let submitted = text
+        saving = true
+        error = nil
+        Task {
+            defer { saving = false }
+            do {
+                try await save(submitted)
+                dismiss()
+            } catch let failure {
+                error = failure.localizedDescription
+                conflicted = (failure as? BoardError)?.status == 409
+            }
+        }
     }
 }
 

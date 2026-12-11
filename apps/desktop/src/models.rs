@@ -175,6 +175,10 @@ pub struct Message {
     pub attachments: Option<Vec<MessageAttachment>>,
     pub task: Option<TaskInfo>,
     pub created_at: String,
+    pub edited_at: Option<String>,
+    pub revision: Option<u64>,
+    #[serde(default)]
+    pub can_edit: bool,
     pub reply_count: Option<usize>,
     #[serde(default)]
     pub deleted: bool,

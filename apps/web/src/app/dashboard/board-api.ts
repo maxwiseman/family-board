@@ -31,6 +31,9 @@ export type Message = {
 	/** Set on a thread root that's a task. */
 	task?: TaskInfo;
 	createdAt: string;
+	editedAt?: string;
+	canEdit?: boolean;
+	revision?: number;
 	replyCount?: number;
 };
 export type MessageAttachment = {

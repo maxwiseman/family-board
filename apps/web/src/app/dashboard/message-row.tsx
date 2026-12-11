@@ -13,7 +13,8 @@ import {
 	TooltipTrigger,
 } from "@family-board/ui/components/tooltip";
 import { cn } from "@family-board/ui/lib/utils";
-import { ListTodo, Reply } from "lucide-react";
+import { ListTodo, Pencil, Reply } from "lucide-react";
+import { type FormEvent, useState } from "react";
 
 import { agentColorCss } from "@/lib/agent-color";
 
@@ -25,6 +26,8 @@ import {
 	type Message as BoardMessage,
 	formatTime,
 	initials,
+	invalidateBoard,
+	request,
 } from "./board-api";
 import { MessageMarkdown } from "./message-markdown";
 import {
@@ -71,6 +74,42 @@ export function MessageRow({
 }) {
 	const replies = message.replyCount ?? 0;
 	const reactions = useMessageReactions(message);
+	const [edit, setEdit] = useState<{ text: string; revision: number }>();
+	const [saving, setSaving] = useState(false);
+	const [editError, setEditError] = useState<string>();
+
+	function closeEditor() {
+		setEdit(undefined);
+		setEditError(undefined);
+	}
+
+	async function saveEdit(event: FormEvent<HTMLFormElement>) {
+		event.preventDefault();
+		if (!edit || saving || !edit.text.trim()) return;
+		setSaving(true);
+		setEditError(undefined);
+		try {
+			await request(`/api/family/threads/${encodeURIComponent(message.id)}`, {
+				method: "PATCH",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify(edit),
+			});
+			const channelPath = `/api/family/threads?channel=${encodeURIComponent(message.channel)}`;
+			invalidateBoard(
+				(path) =>
+					path === channelPath ||
+					path.startsWith("/api/family/threads/") ||
+					path.startsWith("/api/family/tasks"),
+			);
+			closeEditor();
+		} catch (error) {
+			setEditError(
+				error instanceof Error ? error.message : "Couldn’t save your edit.",
+			);
+		} finally {
+			setSaving(false);
+		}
+	}
 
 	return (
 		<Message
@@ -105,7 +144,11 @@ export function MessageRow({
 				<SenderAvatar message={message} />
 			)}
 			<MessageContent
-				className={cn("gap-1", !message.deleted && "pointer-coarse:pr-9")}
+				className={cn(
+					"gap-1",
+					!message.deleted &&
+						(message.canEdit ? "pointer-coarse:pr-16" : "pointer-coarse:pr-9"),
+				)}
 			>
 				{!compact && (
 					<div className="flex min-w-0 items-baseline gap-1.5 text-sm">
@@ -156,8 +199,69 @@ export function MessageRow({
 						)}
 					</div>
 				)}
-				{message.text && (
-					<MessageMarkdown text={message.text} mentions={message.mentions} />
+				{edit ? (
+					<form
+						className="flex flex-col items-start gap-2"
+						onSubmit={saveEdit}
+						onKeyDown={(event) => {
+							if (event.key === "Escape" && !saving) closeEditor();
+						}}
+					>
+						<textarea
+							aria-label="Edit message text"
+							className="bg-background border-input focus-visible:ring-ring w-full resize-y rounded-md border p-2 text-sm focus-visible:ring-2 focus-visible:outline-none"
+							rows={3}
+							maxLength={10000}
+							disabled={saving}
+							value={edit.text}
+							onChange={(event) =>
+								setEdit({ ...edit, text: event.target.value })
+							}
+							ref={(node) => {
+								// Focus on entry only, without moving the cursor on each render.
+								if (node && !node.dataset.focused) {
+									node.dataset.focused = "true";
+									node.focus();
+									node.setSelectionRange(node.value.length, node.value.length);
+								}
+							}}
+						/>
+						{editError && (
+							<p role="alert" className="text-destructive text-xs">
+								{editError}
+							</p>
+						)}
+						<div className="flex gap-2">
+							<Button
+								type="submit"
+								size="xs"
+								disabled={saving || !edit.text.trim()}
+							>
+								{saving ? "Saving…" : "Save"}
+							</Button>
+							<Button
+								type="button"
+								size="xs"
+								variant="ghost"
+								disabled={saving}
+								onClick={closeEditor}
+							>
+								Cancel
+							</Button>
+						</div>
+					</form>
+				) : (
+					<>
+						{message.text && (
+							<MessageMarkdown
+								text={message.text}
+								mentions={message.mentions}
+							/>
+						)}
+						{message.editedAt && (
+							<span className="text-muted-foreground text-xs">(edited)</span>
+						)}
+					</>
 				)}
 				<MessageAttachments attachments={message.attachments ?? []} />
 				<ReactionBadges {...reactions} />
@@ -172,6 +276,20 @@ export function MessageRow({
 			{(!message.deleted || onOpenThread || onMakeTask) && (
 				<div className="bg-popover pointer-events-none absolute top-0 right-2 z-10 flex -translate-y-1/2 items-center gap-0.5 rounded-xl border p-0.5 opacity-0 shadow-sm transition-opacity group-focus-within/row:pointer-events-auto group-focus-within/row:opacity-100 group-hover/row:pointer-events-auto group-hover/row:opacity-100 pointer-coarse:pointer-events-auto pointer-coarse:top-1 pointer-coarse:translate-y-0 pointer-coarse:opacity-100">
 					{!message.deleted && <ReactionPicker {...reactions} />}
+					{message.canEdit && typeof message.revision === "number" && !edit && (
+						<Button
+							variant="ghost"
+							size="icon-sm"
+							aria-label="Edit message"
+							title="Edit message"
+							onClick={() => {
+								if (message.revision !== undefined)
+									setEdit({ text: message.text, revision: message.revision });
+							}}
+						>
+							<Pencil />
+						</Button>
+					)}
 					{onOpenThread && (
 						<Button
 							variant="ghost"

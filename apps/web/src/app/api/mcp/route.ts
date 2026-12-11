@@ -9,6 +9,7 @@ import { hasConsent } from "@/lib/agents";
 import {
 	agentProfileFor,
 	familyBoard,
+	messageEditInput,
 	setAgentProfile,
 } from "@/lib/family-board";
 import {
@@ -121,6 +122,18 @@ const handler = requireMcpAuth(
 					inputSchema: z.object({ id: z.string() }),
 				},
 				async ({ id }) => respond(await board.thread(id)),
+			);
+			server.registerTool(
+				"edit_message",
+				{
+					description:
+						"Edit the text of a Family Board post or reply authored by your authenticated agent profile. Use the exact message ID and revision from read_thread; re-read after a revision conflict. Attachments, reactions, and replies are preserved.",
+					inputSchema: messageEditInput.extend({
+						id: z.string().min(1).max(200),
+					}),
+				},
+				async ({ id, text, revision }) =>
+					respond(await board.edit(id, { text, revision })),
 			);
 			server.registerTool(
 				"react_to_message",

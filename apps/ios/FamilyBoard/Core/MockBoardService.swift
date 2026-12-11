@@ -5,6 +5,7 @@ nonisolated struct MockBoardService: BoardService {
     private let reactions = MockReactions()
 
     private actor MockReactions {
+        private var edits: [String: (text: String, revision: Int, time: String)] = [:]
         private var kindsByMessage: [String: Set<String>] = [:]
 
         func set(_ kind: String, for id: String, remove: Bool) {
@@ -13,8 +14,24 @@ nonisolated struct MockBoardService: BoardService {
             else { kindsByMessage[id, default: []].insert(canonical) }
         }
 
+        func edit(_ text: String, revision: Int, for id: String) throws {
+            let current = edits[id]?.revision ?? 1
+            guard revision == current else {
+                throw BoardError(status: 409, message: "This message changed while you were editing.")
+            }
+            edits[id] = (text, current + 1, Date.now.formatted(.iso8601))
+        }
+
         func decorate(_ message: Message) -> Message {
             var result = message
+            if message.agent == nil && message.author == MockBoardService.me.name {
+                result.canEdit = true
+                result.revision = edits[message.id]?.revision ?? 1
+                if let edit = edits[message.id] {
+                    result.text = edit.text
+                    result.editedAt = edit.time
+                }
+            }
             let chosen = kindsByMessage[message.id] ?? []
             result.reactions = chosen.sorted().map {
                 MessageReaction(kind: $0, mine: true, names: [MockBoardService.me.name], emoji: MessageReaction.legacyGlyphs[$0] ?? $0)
@@ -77,12 +94,16 @@ nonisolated struct MockBoardService: BoardService {
         return await ThreadDetail(message: reactions.decorate(root), replies: reactions.decorate([
             Self.personPost("r1", "Dad", "I'll take it.", 60 * 25 + 30),
             Self.agentPost("r2", "claude", "Sent Dad the list: tortillas, ground beef, cheese, lettuce, salsa, limes.", 60 * 25 + 29),
-            Self.personPost("r3", "Mom", "Thank you both!", 60 * 25),
+            Self.personPost("r3", "Max Wiseman", "Thank you both!", 60 * 25),
         ]))
     }
 
     func post(channel: String, text: String, attachments: [String]) async throws -> String { UUID().uuidString }
     func reply(to id: String, text: String, attachments: [String]) async throws -> String { UUID().uuidString }
+
+    func edit(id: String, text: String, revision: Int) async throws {
+        try await reactions.edit(text, revision: revision, for: id)
+    }
 
     func react(to id: String, emoji: String, remove: Bool) async throws {
         await reactions.set(emoji, for: id, remove: remove)
@@ -91,7 +112,7 @@ nonisolated struct MockBoardService: BoardService {
     func tasks() async throws -> [Message] {
         let mom = TaskActor(id: "family:member:u2", name: "Mom", agent: nil, owner: nil, displayName: nil)
         return [
-            Self.messages[6],
+            await reactions.decorate(Self.messages[6]),
             Self.personPost("t2", "Mom", "Take the recycling out tonight", 30,
                             task: TaskInfo(state: .ready, owner: mom, by: mom, for: nil, needs: [], claim: nil, blocked: nil, result: nil, reason: nil)),
             Self.personPost("t3", "Max Wiseman", "Book a campsite for the June trip", 90,

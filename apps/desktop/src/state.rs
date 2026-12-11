@@ -44,6 +44,12 @@ pub enum ActiveModal {
     NewTask,
     BlockTask { id: String, channel: String },
     React { id: String },
+    EditMessage {
+        id: String,
+        channel: String,
+        root: String,
+        revision: u64,
+    },
 }
 
 pub enum BgEvent {
@@ -63,6 +69,12 @@ pub enum BgEvent {
     Sent {
         channel: String,
         thread_id: Option<String>,
+        result: Result<(), String>,
+    },
+    MessageEdited {
+        id: String,
+        channel: String,
+        root: String,
         result: Result<(), String>,
     },
     ReactionMutated {
@@ -143,6 +155,8 @@ pub struct AppState {
     pub modal: ActiveModal,
     pub modal_input: TextEdit,
     pub reaction_picker_error: Option<String>,
+    pub edit_error: Option<String>,
+    pub edit_pending: bool,
     pub new_task_channel: String,
 
     // Background worker plumbing
@@ -213,6 +227,8 @@ impl AppState {
             modal: ActiveModal::None,
             modal_input: TextEdit::new(""),
             reaction_picker_error: None,
+            edit_error: None,
+            edit_pending: false,
             new_task_channel: "general".into(),
             tx,
             rx,
@@ -316,6 +332,8 @@ impl AppState {
         self.auth = AuthPhase::SignedOut;
         self.reaction_pending.clear();
         self.reaction_errors.clear();
+        self.edit_pending = false;
+        self.close_modal();
         self.selected_thread = None;
         self.view = MainView::Board;
         self.live_status = LiveStatus::Offline;
@@ -627,6 +645,9 @@ impl AppState {
                 reactions: vec![],
                 task: None,
                 created_at: "2026-12-11T12:45:00Z".into(),
+                edited_at: None,
+                revision: Some(0),
+                can_edit: true,
                 reply_count: None,
             };
             self.feeds.entry(channel).or_default().push(msg);
@@ -692,6 +713,9 @@ impl AppState {
                 reactions: vec![],
                 task: None,
                 created_at: "2026-12-11T12:46:00Z".into(),
+                edited_at: None,
+                revision: Some(0),
+                can_edit: true,
                 reply_count: None,
             };
             if let Some(detail) = self.threads.get_mut(&tid) {
@@ -827,6 +851,35 @@ impl AppState {
         });
     }
 
+    pub fn start_message_edit(&mut self, message: &Message, root: String) {
+        let Some(revision) = message.revision else {
+            return;
+        };
+        if !message.can_edit || message.deleted || self.edit_pending {
+            return;
+        }
+        self.edit_error = None;
+        self.modal = ActiveModal::EditMessage {
+            id: message.id.clone(),
+            channel: message.channel.clone(),
+            root,
+            revision,
+        };
+        self.modal_input = TextEdit::new(message.text.clone());
+        self.modal_input.focused = true;
+    }
+
+    pub fn close_modal(&mut self) {
+        if self.edit_pending {
+            return;
+        }
+        if matches!(self.modal, ActiveModal::EditMessage { .. }) {
+            self.modal_input = TextEdit::new("");
+            self.edit_error = None;
+        }
+        self.modal = ActiveModal::None;
+    }
+
     pub fn submit_modal(&mut self) {
         let value = self.modal_input.text.trim().to_string();
         match self.modal.clone() {
@@ -889,6 +942,9 @@ impl AppState {
                             reason: None,
                         }),
                         created_at: "2026-12-11T12:47:00Z".into(),
+                        edited_at: None,
+                        revision: Some(0),
+                        can_edit: true,
                         reply_count: None,
                     };
                     self.tasks.insert(0, msg.clone());
@@ -912,6 +968,46 @@ impl AppState {
                 }
             }
             ActiveModal::React { id } => self.add_reaction(id, value),
+            ActiveModal::EditMessage { id, channel, root, revision } => {
+                if self.edit_pending {
+                    return;
+                }
+                if value.is_empty() {
+                    self.edit_error = Some("Write a message before saving.".into());
+                    return;
+                }
+                let value = settle_mentions(&value, &self.people);
+                if self.mock {
+                    let patch = |message: &mut Message| {
+                        if message.id == id {
+                            message.text.clone_from(&value);
+                            message.revision = Some(revision + 1);
+                            message.edited_at = Some("2026-12-11T12:45:00Z".into());
+                        }
+                    };
+                    if let Some(feed) = self.feeds.get_mut(&channel) {
+                        feed.iter_mut().for_each(patch);
+                    }
+                    self.tasks.iter_mut().for_each(patch);
+                    if let Some(thread) = self.threads.get_mut(&root) {
+                        patch(&mut thread.message);
+                        thread.replies.iter_mut().for_each(patch);
+                    }
+                    self.close_modal();
+                    return;
+                }
+                self.edit_pending = true;
+                self.edit_error = None;
+                let client = self.client.clone();
+                let tx = self.tx.clone();
+                let waker = self.waker.clone();
+                thread::spawn(move || {
+                    let result = client.edit_message(&id, &value, revision);
+                    Self::emit_from_bg(&tx, &waker, BgEvent::MessageEdited {
+                        id, channel, root, result,
+                    });
+                });
+            }
             ActiveModal::BlockTask { id, channel } => {
                 let reason = if value.is_empty() {
                     "Blocked".to_string()
@@ -1257,6 +1353,23 @@ impl AppState {
                         Err(err) => self.send_error = Some(err),
                     }
                 }
+                BgEvent::MessageEdited { id, channel, root, result } => {
+                    if !self.edit_pending
+                        || !matches!(&self.modal, ActiveModal::EditMessage { id: current, .. } if *current == id)
+                    {
+                        continue;
+                    }
+                    self.edit_pending = false;
+                    match result {
+                        Ok(()) => {
+                            self.close_modal();
+                            self.fetch_feed(&channel);
+                            self.fetch_thread(&root);
+                            self.fetch_tasks();
+                        }
+                        Err(err) => self.edit_error = Some(err),
+                    }
+                }
                 BgEvent::ReactionMutated { id, result } => {
                     if !self.reaction_pending.remove(&id) {
                         continue;
@@ -1370,6 +1483,29 @@ mod reaction_tests {
         assert!(state.threads["7"].replies[0].reactions.is_empty());
         state.set_reaction("7".into(), "👍".into(), true);
         assert!(state.threads["7"].message.reactions.is_empty());
+    }
+
+    #[test]
+    fn failed_edit_leaves_the_original_and_draft_intact() {
+        let mut state = AppState::new(true);
+        let original = state.threads["7"].message.clone();
+        state.start_message_edit(&original, "7".into());
+        state.modal_input = TextEdit::new("A correction");
+        state.edit_pending = true;
+        state.close_modal();
+        assert!(matches!(state.modal, ActiveModal::EditMessage { .. }));
+        state.tx.send(BgEvent::MessageEdited {
+            id: "7".into(),
+            channel: "general".into(),
+            root: "7".into(),
+            result: Err("This message changed while you were editing.".into()),
+        }).unwrap();
+        assert!(state.poll_events());
+        assert!(!state.edit_pending);
+        assert!(matches!(state.modal, ActiveModal::EditMessage { .. }));
+        assert_eq!(state.modal_input.text, "A correction");
+        assert_eq!(state.threads["7"].message.text, original.text);
+        assert!(state.edit_error.is_some());
     }
 
     #[test]

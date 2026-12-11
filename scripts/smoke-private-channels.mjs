@@ -125,6 +125,15 @@ const publicPath = "acl-smoke-" + token.slice(0, 8);
 const publicPost = await ok(publish(eve, publicPath, "Public control"));
 await ok(thread(bob, publicPost.id));
 assert.equal((await ok(thread(bob, id))).replies[0].text, "Private reply");
+const edit = (identity, id, text, revision) =>
+	family(identity, "/threads/" + id, { method: "PATCH", body: { text, revision } });
+const originalReply = (await ok(thread(bob, id))).replies[0];
+assert.equal(originalReply.canEdit, true);
+await reject(edit(eve, originalReply.id, "Outside member edit", originalReply.revision));
+await reject(edit(alice, originalReply.id, "Other member edit", originalReply.revision));
+await ok(edit(bob, originalReply.id, "Private reply edited", originalReply.revision));
+assert.equal((await ok(thread(alice, id))).replies[0].text, "Private reply edited");
+
 for (const identifier of [id, reply.id, privateTask.id]) {
 	await reject(thread(eve, identifier));
 	await reject(
@@ -334,6 +343,8 @@ assert.ok(!body.includes(`"id":"${after.id}"`));
 assert.ok(!body.includes("After revocation " + token));
 assert.ok(!(await channels(bob)).some((c) => c.path === path));
 await reject(thread(bob, id));
+await reject(edit(bob, originalReply.id, "Revoked author edit", originalReply.revision + 1));
+
 await reject(reaction(bob, reply.id));
 await reject(family(bob, "/attachments/" + file.id));
 if (bobAgent)

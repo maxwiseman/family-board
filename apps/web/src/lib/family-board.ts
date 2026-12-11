@@ -130,6 +130,10 @@ const channelSchema = z
 const textSchema = z.string().trim().max(10000);
 const idSchema = z.string().min(1).max(200);
 const attachmentsSchema = z.array(idSchema).max(10).default([]);
+export const messageEditInput = z.object({
+	text: textSchema.min(1),
+	revision: z.number().int().positive(),
+});
 
 /** A message needs text, attachments, or both. */
 function content(text: string, attachments: string[] = []) {
@@ -301,12 +305,20 @@ function taskView(task: TaskView, dir: Directory) {
 	};
 }
 
+function callerActor(caller: Identity) {
+	return `${MEMBER_PREFIX}${caller.member.id}${caller.agent ? `+${caller.agent}` : ""}`;
+}
+
+function ownsMessage(message: MessageView, caller: Identity) {
+	return message.by.actor === callerActor(caller);
+}
+
 function reactionView(
 	m: MessageView,
 	dir: Directory,
 	caller: Identity,
 ): Reaction[] {
-	const me = `${MEMBER_PREFIX}${caller.member.id}${caller.agent ? `+${caller.agent}` : ""}`;
+	const me = callerActor(caller);
 	if (m.deleted) return [];
 	return Object.entries(m.reactions ?? {}).flatMap(([key, actors]) => {
 		const reaction = reactionFromKey(key);
@@ -391,6 +403,10 @@ function message(m: MessageView, dir: Directory, caller: Identity) {
 				})),
 		...(m.task ? { task: taskView(m.task, dir) } : {}),
 		createdAt: m.createdAt,
+		...(m.editedAt && !m.deleted ? { editedAt: m.editedAt } : {}),
+		...(!m.deleted && ownsMessage(m, caller)
+			? { canEdit: true as const, revision: m.revision }
+			: {}),
 	};
 }
 
@@ -577,6 +593,34 @@ export const familyBoard = (
 				...body,
 			});
 			return { id: data.message.id };
+		},
+		async edit(rawId: string, input: z.input<typeof messageEditInput>) {
+			const id = idSchema.parse(rawId);
+			const { text, revision } = messageEditInput.parse(input);
+			const path = `/messages/${encodeURIComponent(id)}`;
+			// A reply ID reads its thread, so select the exact message rather than the root.
+			// Use the caller's current channel grants for both the read and the conditional write.
+			const thread = await call<ThreadView>(caller, path);
+			const target =
+				thread.message.id === id
+					? thread.message
+					: thread.replies.find((reply) => reply.id === id);
+			if (!target || target.deleted)
+				throw new BoardRequestError(404, "Message not found.");
+			// Board permits a human principal to edit its agents' posts. Family Board uses
+			// exact actor equality instead, so no human or agent can edit as somebody else.
+			if (!ownsMessage(target, caller))
+				throw new BoardRequestError(
+					403,
+					"You can only edit your own messages.",
+				);
+			if (target.revision !== revision)
+				throw new BoardRequestError(
+					409,
+					"This message changed. Reopen the editor to see the latest text.",
+				);
+			if (target.text === text) return { ok: true as const };
+			return call<{ ok: true }>(caller, `${path}/edit`, { text, revision });
 		},
 		async react(id: string, emoji: string, remove: boolean) {
 			return call<{ ok: true }>(

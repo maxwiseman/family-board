@@ -169,6 +169,28 @@ final class BoardStore {
         await refreshFeed
     }
 
+    func edit(_ text: String, message: Message, revision: Int, threadID: String?) async throws {
+        let settled = Mentions.settle(text, people: people)
+        let rootID = threadID ?? message.id
+        do {
+            try await service.edit(id: message.id, text: settled, revision: revision)
+        } catch let error as BoardError where error.status == 409 {
+            // Refresh the underlying message, but leave the editor and its draft intact.
+            await refreshEditedMessage(message, rootID: rootID)
+            throw BoardError(status: 409, message: "This message changed while you were editing. Copy your draft, then reopen Edit Message to try again.")
+        }
+        await refreshEditedMessage(message, rootID: rootID)
+    }
+
+    private func refreshEditedMessage(_ message: Message, rootID: String) async {
+        let hasThread = threads[rootID] != nil
+        let hasTasks = tasks.value != nil
+        async let refreshFeed: Void = loadFeed(message.channel)
+        async let refreshThread: Void = hasThread ? loadThread(rootID) : ()
+        async let refreshTasks: Void = hasTasks ? loadTasks() : ()
+        _ = await (refreshFeed, refreshThread, refreshTasks)
+    }
+
     func upload(_ data: Data, name: String, type: String, channel: String) async throws -> MessageAttachment {
         try await service.upload(data: data, name: name, type: type, channel: channel)
     }
@@ -258,6 +280,16 @@ final class BoardStore {
         Task {
             if let channel, feeds[channel] != nil { await loadFeed(channel) }
             if let root, threads[root] != nil { await loadThread(root) }
+            else if event.type == "message.edited", let channel {
+                // Some edit frames carry only a channel or a reply ID. Use the local cache to
+                // find the open root without asking for anything outside the event's channel.
+                let roots = threads.compactMap { key, cached -> String? in
+                    guard let thread = cached.value, thread.message.channel == channel else { return nil }
+                    if let id, !thread.replies.contains(where: { $0.id == id }) { return nil }
+                    return key
+                }
+                for key in roots { await loadThread(key) }
+            }
             if tasks.value != nil { await loadTasks() }
             if event.type == "channel.created" || (event.type == "message.posted" && event.message?.re == nil) {
                 await loadChannels()

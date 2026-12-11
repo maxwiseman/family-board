@@ -236,6 +236,66 @@ if (process.env.REACTION_EVENTS_FIXTURE) {
 }
 console.log("PASS: native bearer reaction writes generate the expected Board events for roots and replies.");
 
+// Editing is text-only, attributed to the exact writing principal/profile, and revision safe.
+assert.ok(tools.tools.some(t => t.name === "edit_message"));
+const editPath = (id) => "/api/family/threads/" + id;
+const edit = (id, text, revision, config = {}) => request(editPath(id), {
+  method: "PATCH",
+  headers: config.headers ?? authHeaders,
+  body: JSON.stringify({ text, revision }),
+});
+const view = async (id) => (await call(editPath(id))).message;
+const rootBefore = await view(post.id);
+assert.equal(rootBefore.canEdit, true);
+assert.ok(rootBefore.revision > 0);
+assert.equal((await edit(post.id, "   ", rootBefore.revision)).status, 400);
+assert.equal((await edit(post.id, "unauthenticated", rootBefore.revision, {headers})).status, 401);
+assert.equal((await edit(post.id, "invalid origin", rootBefore.revision, {
+  headers: {...authHeaders, origin: "https://example.test"},
+})).status, 403);
+const editCursor = (await readChanges()).cursor;
+assert.equal((await edit(post.id, "Smoke root edited", rootBefore.revision)).status, 200);
+assert.equal((await edit(post.id, "stale", rootBefore.revision)).status, 409);
+const rootAfter = await view(post.id);
+assert.equal(rootAfter.text, "Smoke root edited");
+assert.equal(rootAfter.author, rootBefore.author);
+assert.notEqual(rootAfter.revision, rootBefore.revision);
+assert.ok(rootAfter.editedAt);
+const replyBefore = (await call(editPath(post.id))).replies.find(m => m.id === reply.id);
+await runNative(reply.id, "heart");
+assert.equal((await edit(reply.id, "Native reply edited", replyBefore.revision, {
+  headers: {"content-type": "application/json", authorization: "Bearer " + nativeToken},
+})).status, 200);
+const replyAfter = (await call(editPath(post.id))).replies.find(m => m.id === reply.id);
+assert.equal(replyAfter.text, "Native reply edited");
+assert.ok(replyAfter.editedAt);
+assert.equal(replyAfter.reactions[0].kind, "heart");
+assert.equal((await edit(reply.id, replyAfter.text, replyAfter.revision)).status, 200);
+assert.equal((await call(editPath(post.id))).replies[0].revision, replyAfter.revision);
+const agentEditId = JSON.parse(sent.content[0].text).id;
+assert.equal((await view(agentEditId)).canEdit, undefined);
+const readAsAgent = async (id) => JSON.parse((await toolCall("tools/call", {
+  name: "read_thread", arguments: { id },
+})).content[0].text).message;
+const agentBefore = await readAsAgent(agentEditId);
+assert.equal(agentBefore.canEdit, true);
+assert.equal((await readAsAgent(post.id)).canEdit, undefined);
+assert.equal((await edit(agentEditId, "human editing as agent", agentBefore.revision)).status, 403);
+const agentEdit = (id, text, revision) => toolCall("tools/call", {
+  name: "edit_message", arguments: { id, text, revision },
+});
+assert.ok((await agentEdit(post.id, "agent editing as human", rootAfter.revision)).isError);
+assert.equal(Boolean((await agentEdit(agentEditId, "Agent edited", agentBefore.revision)).isError), false);
+assert.equal((await view(agentEditId)).text, "Agent edited");
+const edits = (await readChanges(editCursor)).events.filter(e => e.type === "message.edited");
+assert.deepEqual(edits.map(e => [e.message.id, e.message.re, e.message.channel]), [
+  [post.id, null, channel],
+  [reply.id, post.id, channel],
+  [agentEditId, null, channel],
+]);
+await runNative(reply.id, "heart", true);
+console.log("PASS: author-only web, native, and MCP edits, stale revisions, preserved replies/reactions, and live edit routing.");
+
 // Avatar crop is display-only: it applies to every existing post by this actor.
 // Toggling it cannot accidentally clear or re-encode an existing image.
 const pictureTool = (args) => toolCall("tools/call", {name: "set_profile_picture", arguments: args});

@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { api, familyBoard } from "@/lib/family-board";
+import { api, familyBoard, messageEditInput } from "@/lib/family-board";
 
 type Context = { params: Promise<{ id: string }> };
 export async function GET(req: Request, ctx: Context) {
@@ -18,4 +18,10 @@ export async function POST(req: Request, ctx: Context) {
 			.parse(await request.json());
 		return familyBoard(member).reply(id, text, attachments);
 	})(req);
+}
+export async function PATCH(req: Request, ctx: Context) {
+	const { id } = await ctx.params;
+	return api(async (request, member) =>
+		familyBoard(member).edit(id, messageEditInput.parse(await request.json())),
+	)(req);
 }

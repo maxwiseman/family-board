@@ -104,7 +104,7 @@ nonisolated struct Message: Codable, Hashable, Sendable, Identifiable {
     let agentName: String?
     let agentColor: AgentColor?
     let avatar: String?
-    let text: String
+    var text: String
     let mentions: [String: Mention]?
     let attachments: [MessageAttachment]?
     let task: TaskInfo?
@@ -112,6 +112,10 @@ nonisolated struct Message: Codable, Hashable, Sendable, Identifiable {
     let replyCount: Int?
     var reactions: [MessageReaction]? = nil
     var deleted: Bool? = nil
+    /// Missing fields from older servers leave editing unavailable.
+    var canEdit: Bool? = nil
+    var revision: Int? = nil
+    var editedAt: String? = nil
     /// Missing means the original circular presentation. Only applies to custom agent images.
     var avatarCrop: Bool? = nil
 
