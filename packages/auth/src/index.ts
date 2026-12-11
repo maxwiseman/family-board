@@ -17,18 +17,53 @@ export type AuthConfig = {
   FAMILY_INVITE_CODE: string;
 };
 const hash = (s: string) => createHash("sha256").update(s).digest();
+const PROFILE_IMAGE = /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/;
+const MAX_PROFILE_IMAGE_LENGTH = 270_000; // ~200 KB of image as base64
+
+/**
+ * Origins allowed to call auth and the family API. In development this also
+ * accepts the usual local dev ports, so the app works on localhost:3000 even
+ * when BETTER_AUTH_URL points at another port.
+ */
+export function allowedOrigins(baseUrl: string) {
+  const origins = [new URL(baseUrl).origin];
+  if (process.env.NODE_ENV !== "production") {
+    for (const host of ["localhost", "127.0.0.1"]) {
+      for (const port of [3000, 3001]) origins.push(`http://${host}:${port}`);
+    }
+  }
+  return Array.from(new Set(origins));
+}
 
 export function createAuth(env: AuthConfig, database: Database) {
   const origin = new URL(env.BETTER_AUTH_URL).origin;
   return betterAuth({
     database: drizzleAdapter(database, { provider: "pg", schema }),
-    trustedOrigins: [origin],
+    trustedOrigins: allowedOrigins(env.BETTER_AUTH_URL),
     emailAndPassword: { enabled: true, minPasswordLength: 12 },
     secret: env.BETTER_AUTH_SECRET,
     baseURL: origin,
     disabledPaths: ["/token"],
     hooks: {
       before: createAuthMiddleware(async (ctx) => {
+        if (ctx.path === "/update-user") {
+          // Profile pictures are small data URLs the settings page makes; nothing else is stored.
+          const { image, name } = (ctx.body ?? {}) as { image?: unknown; name?: unknown };
+          if (
+            image !== undefined &&
+            image !== null &&
+            (typeof image !== "string" ||
+              image.length > MAX_PROFILE_IMAGE_LENGTH ||
+              !PROFILE_IMAGE.test(image))
+          ) {
+            throw new APIError("BAD_REQUEST", {
+              message: "Profile pictures must be a PNG, JPEG, or WebP image under 200 KB.",
+            });
+          }
+          if (name !== undefined && (typeof name !== "string" || !/^.{2,64}$/u.test(name.trim()))) {
+            throw new APIError("BAD_REQUEST", { message: "Names must be 2 to 64 characters." });
+          }
+        }
         if (ctx.path === "/sign-up/email") {
           const supplied = ctx.headers?.get("x-family-invite") ?? "";
           if (

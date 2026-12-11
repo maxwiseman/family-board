@@ -1,0 +1,596 @@
+"use client";
+
+import {
+	AlertDialog,
+	AlertDialogAction,
+	AlertDialogCancel,
+	AlertDialogContent,
+	AlertDialogDescription,
+	AlertDialogFooter,
+	AlertDialogHeader,
+	AlertDialogTitle,
+} from "@family-board/ui/components/alert-dialog";
+import {
+	Avatar,
+	AvatarFallback,
+	AvatarImage,
+} from "@family-board/ui/components/avatar";
+import { Button } from "@family-board/ui/components/button";
+import {
+	Card,
+	CardContent,
+	CardDescription,
+	CardFooter,
+	CardHeader,
+	CardTitle,
+} from "@family-board/ui/components/card";
+import {
+	Dialog,
+	DialogContent,
+	DialogDescription,
+	DialogFooter,
+	DialogHeader,
+	DialogTitle,
+} from "@family-board/ui/components/dialog";
+import {
+	DropdownMenu,
+	DropdownMenuContent,
+	DropdownMenuGroup,
+	DropdownMenuItem,
+	DropdownMenuTrigger,
+} from "@family-board/ui/components/dropdown-menu";
+import {
+	Empty,
+	EmptyDescription,
+	EmptyHeader,
+	EmptyMedia,
+	EmptyTitle,
+} from "@family-board/ui/components/empty";
+import {
+	Field,
+	FieldDescription,
+	FieldError,
+	FieldGroup,
+	FieldLabel,
+} from "@family-board/ui/components/field";
+import { Input } from "@family-board/ui/components/input";
+import {
+	Item,
+	ItemActions,
+	ItemContent,
+	ItemDescription,
+	ItemGroup,
+	ItemMedia,
+	ItemTitle,
+} from "@family-board/ui/components/item";
+import { Skeleton } from "@family-board/ui/components/skeleton";
+import { Spinner } from "@family-board/ui/components/spinner";
+import {
+	Tabs,
+	TabsContent,
+	TabsList,
+	TabsTrigger,
+} from "@family-board/ui/components/tabs";
+import { Bot, Pencil, Plug } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { type FormEvent, useRef, useState } from "react";
+import { toast } from "sonner";
+
+import { authClient } from "@/lib/auth-client";
+
+import {
+	agentLabel,
+	agentLogo,
+	clearBoardCache,
+	initials,
+	logoPadding,
+	request,
+	useBoardQuery,
+} from "./board-api";
+import { ConnectInstructions } from "./connect-view";
+
+export type SettingsTab = "profile" | "assistants";
+
+type ConnectedAgent = {
+	clientId: string;
+	name: string;
+	profile: string;
+	avatar: string | null;
+	displayName: string | null;
+	connectedAt: string | null;
+	lastUsedAt: string | null;
+};
+
+export function SettingsView({
+	tab,
+	onTabChange,
+	user,
+	onProfileSaved,
+}: {
+	tab: SettingsTab;
+	onTabChange: (tab: SettingsTab) => void;
+	user: { name: string; email: string; image?: string | null };
+	onProfileSaved: () => void;
+}) {
+	return (
+		<div className="flex-1 overflow-y-auto">
+			<div className="mx-auto flex max-w-2xl flex-col gap-6 px-5 pt-2 pb-10">
+				<Tabs
+					value={tab}
+					onValueChange={(value) => onTabChange(value as SettingsTab)}
+				>
+					<TabsList>
+						<TabsTrigger value="profile">Profile</TabsTrigger>
+						<TabsTrigger value="assistants">Assistants</TabsTrigger>
+					</TabsList>
+					<TabsContent value="profile" className="pt-4">
+						<ProfileSettings user={user} onSaved={onProfileSaved} />
+					</TabsContent>
+					<TabsContent value="assistants" className="flex flex-col gap-6 pt-4">
+						<ConnectedAssistants />
+						<ConnectInstructions name={user.name} />
+					</TabsContent>
+				</Tabs>
+			</div>
+		</div>
+	);
+}
+
+const PICTURE_SIZE = 256;
+
+/** Crops an image to a centered square and shrinks it, as a small WebP data URL. */
+async function toProfilePicture(file: File) {
+	const bitmap = await createImageBitmap(file);
+	const side = Math.min(bitmap.width, bitmap.height);
+	const canvas = document.createElement("canvas");
+	canvas.width = PICTURE_SIZE;
+	canvas.height = PICTURE_SIZE;
+	const context = canvas.getContext("2d");
+	if (!context) throw new Error("Couldn't read that image.");
+	context.drawImage(
+		bitmap,
+		(bitmap.width - side) / 2,
+		(bitmap.height - side) / 2,
+		side,
+		side,
+		0,
+		0,
+		PICTURE_SIZE,
+		PICTURE_SIZE,
+	);
+	bitmap.close();
+	const webp = canvas.toDataURL("image/webp", 0.85);
+	// Safari can't encode WebP and silently returns PNG; that's fine too.
+	return webp.startsWith("data:image/webp")
+		? webp
+		: canvas.toDataURL("image/png");
+}
+
+function ProfileSettings({
+	user,
+	onSaved,
+}: {
+	user: { name: string; email: string; image?: string | null };
+	onSaved: () => void;
+}) {
+	const router = useRouter();
+	const [name, setName] = useState(user.name);
+	const [image, setImage] = useState<string | null>(user.image ?? null);
+	const [error, setError] = useState<string>();
+	const [saving, setSaving] = useState(false);
+	const fileInput = useRef<HTMLInputElement>(null);
+	const dirty = name.trim() !== user.name || image !== (user.image ?? null);
+
+	async function choosePicture(file: File) {
+		try {
+			setImage(await toProfilePicture(file));
+			setError(undefined);
+		} catch {
+			setError("Couldn't read that image. Try a PNG or JPEG.");
+		}
+	}
+
+	async function save(event: FormEvent) {
+		event.preventDefault();
+		const trimmed = name.trim();
+		if (trimmed.length < 2) {
+			setError("Your name needs at least 2 characters.");
+			return;
+		}
+		setSaving(true);
+		setError(undefined);
+		const result = await authClient.updateUser({ name: trimmed, image });
+		setSaving(false);
+		if (result.error) {
+			setError(result.error.message || "Couldn't save your profile.");
+			return;
+		}
+		toast.success("Profile saved");
+		onSaved();
+		router.refresh();
+	}
+
+	return (
+		<Card>
+			<form onSubmit={save} className="contents">
+				<CardHeader>
+					<CardTitle>Profile</CardTitle>
+					<CardDescription>
+						How you appear to your family and on your assistants' posts.
+					</CardDescription>
+				</CardHeader>
+				<CardContent>
+					<FieldGroup>
+						<Field orientation="horizontal">
+							<Avatar className="size-16">
+								{image && <AvatarImage src={image} alt="" />}
+								<AvatarFallback className="text-lg">
+									{initials(name || user.name)}
+								</AvatarFallback>
+							</Avatar>
+							<div className="flex flex-wrap gap-2">
+								<input
+									ref={fileInput}
+									type="file"
+									accept="image/png,image/jpeg,image/webp,image/gif"
+									hidden
+									onChange={(event) => {
+										const file = event.target.files?.[0];
+										if (file) void choosePicture(file);
+										event.target.value = "";
+									}}
+								/>
+								<Button
+									type="button"
+									variant="outline"
+									onClick={() => fileInput.current?.click()}
+								>
+									{image ? "Change picture" : "Upload picture"}
+								</Button>
+								{image && (
+									<Button
+										type="button"
+										variant="ghost"
+										onClick={() => setImage(null)}
+									>
+										Remove
+									</Button>
+								)}
+							</div>
+						</Field>
+						<Field data-invalid={!!error || undefined}>
+							<FieldLabel htmlFor="profile-name">Name</FieldLabel>
+							<Input
+								id="profile-name"
+								value={name}
+								maxLength={64}
+								aria-invalid={!!error || undefined}
+								onChange={(event) => setName(event.target.value)}
+							/>
+							{error ? (
+								<FieldError>{error}</FieldError>
+							) : (
+								<FieldDescription>
+									Your assistants post as "Claude via {name.trim() || "you"}".
+								</FieldDescription>
+							)}
+						</Field>
+						<Field data-disabled>
+							<FieldLabel htmlFor="profile-email">Email</FieldLabel>
+							<Input id="profile-email" value={user.email} disabled readOnly />
+						</Field>
+					</FieldGroup>
+				</CardContent>
+				<CardFooter className="justify-end">
+					<Button type="submit" disabled={!dirty || saving}>
+						{saving && <Spinner data-icon="inline-start" />}
+						Save changes
+					</Button>
+				</CardFooter>
+			</form>
+		</Card>
+	);
+}
+
+function formatDate(value: string | null) {
+	if (!value) return null;
+	return new Date(value).toLocaleDateString(undefined, {
+		month: "short",
+		day: "numeric",
+		year: "numeric",
+	});
+}
+
+function ConnectedAssistants() {
+	const [revision, setRevision] = useState(0);
+	const [removing, setRemoving] = useState<string | null>(null);
+	const [confirming, setConfirming] = useState<ConnectedAgent | null>(null);
+	const query = useBoardQuery<{ agents: ConnectedAgent[] }>(
+		"/api/family/agents",
+		revision,
+	);
+
+	const pictureInput = useRef<HTMLInputElement>(null);
+	const [picturing, setPicturing] = useState<string | null>(null);
+
+	const [renaming, setRenaming] = useState<ConnectedAgent | null>(null);
+	const [newName, setNewName] = useState("");
+
+	async function updateAgent(
+		profile: string,
+		changes: { name?: string | null; image?: string | null },
+		done: string,
+	) {
+		try {
+			await request("/api/family/agents/profile", {
+				method: "PUT",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ profile, ...changes }),
+			});
+			clearBoardCache();
+			setRevision((value) => value + 1);
+			toast.success(done);
+			return true;
+		} catch (error) {
+			toast.error(
+				error instanceof Error
+					? error.message
+					: "Couldn't update the assistant.",
+			);
+			return false;
+		}
+	}
+
+	const setPicture = (profile: string, image: string | null) =>
+		updateAgent(
+			profile,
+			{ image },
+			image ? "Picture updated" : "Picture removed",
+		);
+
+	async function rename(event: FormEvent) {
+		event.preventDefault();
+		if (!renaming) return;
+		const name = newName.trim();
+		if (
+			await updateAgent(
+				renaming.profile,
+				{ name: name || null },
+				name ? `Renamed to ${name}` : "Name reset",
+			)
+		) {
+			setRenaming(null);
+		}
+	}
+
+	async function disconnect(agent: ConnectedAgent) {
+		setRemoving(agent.clientId);
+		try {
+			await request(
+				`/api/family/agents/${encodeURIComponent(agent.clientId)}`,
+				{ method: "DELETE" },
+			);
+			toast.success(`${agent.name} disconnected`);
+			setRevision((value) => value + 1);
+		} catch (error) {
+			toast.error(
+				error instanceof Error ? error.message : "Couldn't disconnect.",
+			);
+		} finally {
+			setRemoving(null);
+		}
+	}
+
+	const agents = query.data?.agents ?? [];
+
+	return (
+		<Card>
+			<CardHeader>
+				<CardTitle>Connected assistants</CardTitle>
+				<CardDescription>
+					Apps you've let read and post on the board as you. They can set their
+					own picture, or you can pick one.
+				</CardDescription>
+			</CardHeader>
+			<CardContent>
+				{query.loading ? (
+					<div className="flex flex-col gap-3">
+						<Skeleton className="h-14 w-full" />
+						<Skeleton className="h-14 w-full" />
+					</div>
+				) : query.error ? (
+					<p className="text-destructive text-sm">{query.error}</p>
+				) : agents.length === 0 ? (
+					<Empty className="p-6">
+						<EmptyHeader>
+							<EmptyMedia variant="icon">
+								<Plug />
+							</EmptyMedia>
+							<EmptyTitle>No assistants yet</EmptyTitle>
+							<EmptyDescription>
+								Connect one with the MCP URL below.
+							</EmptyDescription>
+						</EmptyHeader>
+					</Empty>
+				) : (
+					<ItemGroup>
+						{agents.map((agent) => {
+							const logo = agent.avatar ?? agentLogo(agent.profile);
+							const lastUsed = formatDate(agent.lastUsedAt);
+							return (
+								<Item key={agent.clientId} variant="outline">
+									<ItemMedia>
+										<Avatar>
+											{logo && (
+												<AvatarImage
+													src={logo}
+													alt=""
+													className={
+														agent.avatar ? undefined : logoPadding(logo, "p-1")
+													}
+												/>
+											)}
+											<AvatarFallback>
+												<Bot className="size-4" />
+											</AvatarFallback>
+										</Avatar>
+									</ItemMedia>
+									<ItemContent>
+										<ItemTitle>
+											{agent.displayName ?? agentLabel(agent.profile)}
+										</ItemTitle>
+										<ItemDescription>
+											{agent.displayName
+												? `${agentLabel(agent.profile)} · `
+												: ""}
+											{agent.name}
+											{formatDate(agent.connectedAt) &&
+												` · Connected ${formatDate(agent.connectedAt)}`}
+											{lastUsed && ` · Last used ${lastUsed}`}
+										</ItemDescription>
+									</ItemContent>
+									<ItemActions>
+										<DropdownMenu>
+											<DropdownMenuTrigger
+												render={
+													<Button
+														variant="ghost"
+														size="icon-sm"
+														aria-label={`Edit ${agent.name}`}
+													/>
+												}
+											>
+												<Pencil />
+											</DropdownMenuTrigger>
+											<DropdownMenuContent align="end">
+												<DropdownMenuGroup>
+													<DropdownMenuItem
+														onClick={() => {
+															setNewName(agent.displayName ?? "");
+															setRenaming(agent);
+														}}
+													>
+														Rename…
+													</DropdownMenuItem>
+													<DropdownMenuItem
+														onClick={() => {
+															setPicturing(agent.profile);
+															pictureInput.current?.click();
+														}}
+													>
+														Upload picture
+													</DropdownMenuItem>
+													{agent.avatar && (
+														<DropdownMenuItem
+															onClick={() =>
+																void setPicture(agent.profile, null)
+															}
+														>
+															Use default picture
+														</DropdownMenuItem>
+													)}
+												</DropdownMenuGroup>
+											</DropdownMenuContent>
+										</DropdownMenu>
+										<Button
+											variant="outline"
+											size="sm"
+											disabled={removing === agent.clientId}
+											onClick={() => setConfirming(agent)}
+										>
+											{removing === agent.clientId && (
+												<Spinner data-icon="inline-start" />
+											)}
+											Disconnect
+										</Button>
+									</ItemActions>
+								</Item>
+							);
+						})}
+					</ItemGroup>
+				)}
+			</CardContent>
+			<input
+				ref={pictureInput}
+				type="file"
+				accept="image/png,image/jpeg,image/webp,image/gif"
+				hidden
+				onChange={async (event) => {
+					const file = event.target.files?.[0];
+					event.target.value = "";
+					if (!file || !picturing) return;
+					try {
+						await setPicture(picturing, await toProfilePicture(file));
+					} catch {
+						toast.error("Couldn't read that image. Try a PNG or JPEG.");
+					}
+				}}
+			/>
+			<Dialog
+				open={!!renaming}
+				onOpenChange={(open) => !open && setRenaming(null)}
+			>
+				<DialogContent className="sm:max-w-md">
+					<form onSubmit={rename} className="flex flex-col gap-6">
+						<DialogHeader>
+							<DialogTitle>Rename {renaming?.name}</DialogTitle>
+							<DialogDescription>
+								Shows on its posts as "{newName.trim() || "Name"} ·{" "}
+								{renaming ? agentLabel(renaming.profile) : ""} via you". Leave
+								it empty to use{" "}
+								{renaming ? agentLabel(renaming.profile) : "its own name"}. Your
+								assistant can also set this itself.
+							</DialogDescription>
+						</DialogHeader>
+						<Field>
+							<FieldLabel htmlFor="agent-name">Name</FieldLabel>
+							<Input
+								id="agent-name"
+								value={newName}
+								maxLength={40}
+								placeholder={renaming ? agentLabel(renaming.profile) : ""}
+								onChange={(event) => setNewName(event.target.value)}
+							/>
+						</Field>
+						<DialogFooter>
+							<Button
+								type="button"
+								variant="outline"
+								onClick={() => setRenaming(null)}
+							>
+								Cancel
+							</Button>
+							<Button type="submit">Save</Button>
+						</DialogFooter>
+					</form>
+				</DialogContent>
+			</Dialog>
+			<AlertDialog
+				open={!!confirming}
+				onOpenChange={(open) => !open && setConfirming(null)}
+			>
+				<AlertDialogContent>
+					<AlertDialogHeader>
+						<AlertDialogTitle>Disconnect {confirming?.name}?</AlertDialogTitle>
+						<AlertDialogDescription>
+							It loses access to the board right away. Its past posts stay, and
+							you can connect it again any time.
+						</AlertDialogDescription>
+					</AlertDialogHeader>
+					<AlertDialogFooter>
+						<AlertDialogCancel>Cancel</AlertDialogCancel>
+						<AlertDialogAction
+							variant="destructive"
+							onClick={() => {
+								if (confirming) void disconnect(confirming);
+								setConfirming(null);
+							}}
+						>
+							Disconnect
+						</AlertDialogAction>
+					</AlertDialogFooter>
+				</AlertDialogContent>
+			</AlertDialog>
+		</Card>
+	);
+}

@@ -1,0 +1,72 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "56821b3b-2171-4db3-8e25-fa7cee476ee6",
+  "prevIds": [
+    "8bd3f545-81e3-46c1-a72f-796bae97302c"
+  ],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "agent_avatar",
+        "name"
+      ],
+      "writes": [
+        "s|col|public.agent_avatar.name",
+        "n|col|public.agent_avatar.name",
+        "e|col|public.agent_avatar.name"
+      ],
+      "reads": [
+        "n|tbl|public.agent_avatar",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "alter_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "agent_avatar",
+        "image"
+      ],
+      "writes": [
+        "s|colprop|public.agent_avatar.image.notNull"
+      ],
+      "reads": [
+        "n|tbl|public.agent_avatar",
+        "n|sch|public",
+        "n|col|public.agent_avatar.image"
+      ],
+      "sqlHash": "446f9bfef28da912"
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "agent_avatar",
+        "name": "name",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "alter",
+      "key": "columns\u0000[\"public\",\"agent_avatar\",\"image\"]",
+      "set": {
+        "notNull": false
+      }
+    }
+  ]
+}

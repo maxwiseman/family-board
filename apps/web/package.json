@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": "next dev --port 3001",
+    "dev": "next dev",
     "build": "next build",
     "check-types": "tsc --noEmit",
     "start": "next start",
@@ -33,6 +33,7 @@
     "pg": "^8.23.1",
     "react": "catalog:",
     "react-dom": "catalog:",
+    "server-only": "0.0.1",
     "sonner": "catalog:",
     "varlock": "catalog:",
     "zod": "catalog:"
