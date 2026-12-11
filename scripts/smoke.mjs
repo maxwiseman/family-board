@@ -147,6 +147,24 @@ const sent=await toolCall("tools/call",{name:"post_message",arguments:{channel,t
 assert.ok(sent.content?.[0]?.text);
 const listed=await call("/api/family/threads?channel="+channel);assert.ok(listed.threads.some(t=>t.text==="Agent smoke test"&&t.author.includes("Smoke")));
 console.log("PASS: OAuth registration, PKCE authorization, consent, token issuance, MCP initialize/tools/list, and real authenticated dot post.");
+assert.ok(tools.tools.some(t=>t.name==="react_to_message"));
+const actOnReply = async (remove) => {
+ const result = await toolCall("tools/call", {
+  name: "react_to_message", arguments: { id: reply.id, emoji: "👍", remove },
+ });
+ assert.equal(Boolean(result.isError), false);
+};
+await actOnReply(false);
+const agentThread = await toolCall("tools/call", { name: "read_thread", arguments: { id: post.id } });
+const activeReaction = JSON.parse(agentThread.content[0].text).replies.find(m=>m.id===reply.id).reactions[0];
+assert.equal(activeReaction.kind, "thumbs_up");
+assert.equal(activeReaction.mine, true);
+assert.match(activeReaction.names[0], /via Smoke Test/);
+assert.equal((await call("/api/family/threads/"+post.id)).replies.find(m=>m.id===reply.id).reactions[0].mine, false);
+await actOnReply(true);
+assert.equal((await call("/api/family/threads/"+post.id)).replies.find(m=>m.id===reply.id).reactions, undefined);
+console.log("PASS: quiet MCP reaction add/remove and reactor attribution distinct from the owner.");
+
 
 // Legacy initialize and the modern discover protocol both advertise the event catalog.
 assert.ok(init.capabilities.events, "Legacy MCP events capability");

@@ -3,14 +3,7 @@ import { oauthClient, user } from "@family-board/db/schema/auth";
 import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
 import { eq } from "drizzle-orm";
 import { experimental_registerMcpEvents } from "mcp-handler";
-import {
-	messagePosted,
-	principalFromAuth,
-	subscriptions,
-	webhookDelivery,
-} from "@/lib/mcp-events";
 import { z } from "zod";
-
 import { ENV } from "@/env.server";
 import { hasConsent } from "@/lib/agents";
 import {
@@ -18,6 +11,13 @@ import {
 	familyBoard,
 	setAgentProfile,
 } from "@/lib/family-board";
+import {
+	messagePosted,
+	principalFromAuth,
+	subscriptions,
+	webhookDelivery,
+} from "@/lib/mcp-events";
+import { reactionSchema } from "@/lib/reaction-encoding";
 import { auth, db } from "@/services";
 
 const resource = new URL("/api/mcp", ENV.BETTER_AUTH_URL).toString();
@@ -95,6 +95,20 @@ const handler = requireMcpAuth(
 					inputSchema: z.object({ id: z.string() }),
 				},
 				async ({ id }) => respond(await board.thread(id)),
+			);
+			server.registerTool(
+				"react_to_message",
+				{
+					description:
+						"Add or remove your own quiet reaction to a Family Board message or reply. Supply a message ID and one standard Unicode emoji. Reactions do not wake subscribed assistants.",
+					inputSchema: z.object({
+						id: z.string().min(1).max(200),
+						emoji: reactionSchema,
+						remove: z.boolean().default(false),
+					}),
+				},
+				async ({ id, emoji, remove }) =>
+					respond(await board.react(id, emoji, remove)),
 			);
 			server.registerTool(
 				"post_message",
