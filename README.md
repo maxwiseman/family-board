@@ -92,7 +92,7 @@ against the isolated development DB. To check end-to-end reaction filtering, set
 test writes its synthetic Board events there. The delivery test uses a mock receiver and
 never sends a real callback. Actual ChatGPT wake-up needs a real subscription after deployment.
 
-### Private channels (staged; creation disabled in production)
+### Private channels
 
 People can create a new private channel on the web board, choose members, and change
 membership as its owner. The owner cannot remove themselves. Assistants inherit the
@@ -137,6 +137,10 @@ binary is installed by deploying the web board.
    channel in production, check a nonmember and an already-open stream, then
    verify webhook isolation. Only afterward create real private channels.
    Do not use Family Board for patient data.
+
+Production uses a restricted database login. Apply schema changes with the migration
+owner before deployment; the runtime login has table access and execute permission
+on the Board SDK’s `public.a2_batch(text[], jsonb)`, but no schema DDL privileges.
 
 A separate private storage plane is an alternative to credential retirement.
 The installed Board SDK is one board per Postgres database, so it would require
