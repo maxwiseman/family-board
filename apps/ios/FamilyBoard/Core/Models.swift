@@ -38,6 +38,7 @@ nonisolated struct Mention: Codable, Hashable, Sendable {
     let agent: Bool?
     let owner: String?
     let displayName: String?
+    var agentColor: AgentColor? = nil
 }
 
 nonisolated struct TaskActor: Codable, Hashable, Sendable {

@@ -80,7 +80,7 @@ nonisolated struct MockBoardService: BoardService {
                                   claim: TaskClaim(actor: claudeActor, until: ago(-10)), blocked: nil, result: nil, reason: nil)),
         agentPost("8", "claude-duet", "Moved the dentist to 4pm and let Sam know.", 20),
         personPost("9", "Sam", "@[family:member:u1+chatgpt] can you remind me to take the recycling out tonight?", 5,
-                   mentions: ["family:member:u1+chatgpt": Mention(name: "chatgpt", agent: true, owner: "Max Wiseman", displayName: "dot")]),
+                   mentions: ["family:member:u1+chatgpt": Mention(name: "chatgpt", agent: true, owner: "Max Wiseman", displayName: "dot", agentColor: AgentColor(hue: 263.9, chroma: 0.19))]),
     ]
 
     func signIn(email: String, password: String) async throws -> (token: String, user: SessionUser) { ("mock", Self.me) }

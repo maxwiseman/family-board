@@ -1,7 +1,12 @@
 "use client";
 
+import {
+	Tooltip,
+	TooltipContent,
+	TooltipTrigger,
+} from "@family-board/ui/components/tooltip";
 import { cn } from "@family-board/ui/lib/utils";
-import type { ComponentProps } from "react";
+import type { ComponentProps, CSSProperties } from "react";
 import remarkBreaks from "remark-breaks";
 import { type Components, defaultRemarkPlugins, Streamdown } from "streamdown";
 
@@ -85,13 +90,36 @@ export function MessageMarkdown({
 					mentions[decodeURIComponent(href.slice(MENTION_HREF.length))];
 				// Someone typed a mention-shaped link by hand: show it as plain text.
 				if (!who) return <>{children}</>;
+				const color = who.agent ? who.agentColor : undefined;
+				const label = `@${mentionLabel(who)}`;
+				const className = cn(
+					"rounded-md px-1 font-medium",
+					color
+						? "agent-mention"
+						: "bg-sidebar-primary/15 text-sidebar-primary",
+				);
+				if (!who.agent) return <span className={className}>{label}</span>;
 				return (
-					<span
-						title={mentionTitle(who)}
-						className="bg-sidebar-primary/15 text-sidebar-primary rounded-md px-1 font-medium"
-					>
-						@{mentionLabel(who)}
-					</span>
+					<Tooltip>
+						<TooltipTrigger
+							type="button"
+							className={cn(
+								className,
+								"focus-visible:outline focus-visible:outline-2",
+							)}
+							style={
+								color
+									? ({
+											"--mention-hue": color.hue,
+											"--mention-chroma": color.chroma,
+										} as CSSProperties)
+									: undefined
+							}
+						>
+							{label}
+						</TooltipTrigger>
+						<TooltipContent>{mentionTitle(who)}</TooltipContent>
+					</Tooltip>
 				);
 			}
 			// Only ordinary web, mail, and phone links; anything else (javascript:, data:) is text.

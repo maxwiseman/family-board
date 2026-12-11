@@ -538,6 +538,7 @@ pub fn mock_bundle() -> MockBundle {
             agent: Some(true),
             owner: Some("Max Wiseman".into()),
             display_name: Some("dot".into()),
+            agent_color: Some(crate::models::AgentColor { hue: 263.9, chroma: 0.19 }),
         },
     );
 

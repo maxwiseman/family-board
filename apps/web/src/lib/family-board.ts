@@ -270,12 +270,14 @@ function resolveActor(actorId: string, dir: Directory) {
 	if (!person) return null;
 	if (!profile) return { name: person.name };
 	const kind = profile.split("/")[0] ?? profile;
-	const displayName = dir.agents.get(`${userId}:${kind.toLowerCase()}`)?.name;
+	const profileData = dir.agents.get(`${userId}:${kind.toLowerCase()}`);
+	const displayName = profileData?.name;
 	return {
 		name: kind,
 		agent: true as const,
 		owner: person.name,
 		...(displayName ? { displayName } : {}),
+		...(profileData?.color ? { agentColor: profileData.color } : {}),
 	};
 }
 
@@ -373,7 +375,13 @@ function message(m: MessageView, dir: Directory, caller: Identity) {
 	// Mentions are stored as `@[actor-id]`; say who each one is so the UI can show names.
 	const mentions: Record<
 		string,
-		{ name: string; agent?: true; owner?: string; displayName?: string }
+		{
+			name: string;
+			agent?: true;
+			owner?: string;
+			displayName?: string;
+			agentColor?: AgentColor;
+		}
 	> = {};
 	for (const [, actorId = ""] of text.matchAll(MENTION)) {
 		const who = resolveActor(actorId, dir);

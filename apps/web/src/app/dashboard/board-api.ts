@@ -23,7 +23,13 @@ export type Message = {
 	/** Who each `@[actor-id]` in the text is. */
 	mentions?: Record<
 		string,
-		{ name: string; agent?: true; owner?: string; displayName?: string }
+		{
+			name: string;
+			agent?: true;
+			owner?: string;
+			displayName?: string;
+			agentColor?: { hue: number; chroma: number };
+		}
 	>;
 	attachments?: MessageAttachment[];
 	deleted?: boolean;

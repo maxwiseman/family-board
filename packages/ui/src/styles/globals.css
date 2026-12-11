@@ -148,3 +148,14 @@
     @apply font-sans;
   }
 }
+/* Use the chosen hue, but keep chip text and fill far apart in lightness.
+   Match the mention palette in the SwiftUI and Rune clients. */
+.agent-mention {
+  color: oklch(0.39 var(--mention-chroma) var(--mention-hue));
+  background-color: oklch(0.93 min(0.045, var(--mention-chroma)) var(--mention-hue));
+}
+
+.dark .agent-mention {
+  color: oklch(0.87 var(--mention-chroma) var(--mention-hue));
+  background-color: oklch(0.29 min(0.075, var(--mention-chroma)) var(--mention-hue));
+}

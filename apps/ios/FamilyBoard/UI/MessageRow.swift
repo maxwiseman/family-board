@@ -83,7 +83,7 @@ struct MessageRow: View {
             VStack(alignment: .leading, spacing: 3) {
                 if !compact { header }
                 if !message.text.isEmpty {
-                    Text(Mentions.attributed(message.text, mentions: message.mentions, tint: .accentColor))
+                    BoardMessageText(text: message.text, mentions: message.mentions)
                         .font(.body)
                         .textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)

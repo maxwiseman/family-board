@@ -168,10 +168,106 @@ enum Mentions {
         return output
     }
 
+    /// Draws custom agent mentions as contrast-safe inline pills without flattening the rest of the text.
+    static func messageText(_ text: String, mentions: [String: Mention]?, dark: Bool) -> Text {
+        // Leave ordinary messages and mentions on the established attributed-text path.
+        guard mentions?.values.contains(where: { $0.agent == true }) == true else {
+            return Text(attributed(text, mentions: mentions, tint: .accentColor))
+        }
+        var output = Text(verbatim: "")
+        var rest = Substring(text)
+        while let match = rest.firstMatch(of: pattern) {
+            let prefix = Text(markdown(String(rest[..<match.range.lowerBound])))
+            let chip: Text
+            let id = String(match.output.1)
+            if let who = mentions?[id] {
+                if who.agent == true {
+                    let color = who.agentColor ?? AgentColor(hue: 262, chroma: 0.17)
+                    let fg = OKLCH.rgb(l: dark ? 0.87 : 0.39, c: color.chroma, h: color.hue)
+                    let bg = OKLCH.rgb(l: dark ? 0.29 : 0.93, c: min(dark ? 0.075 : 0.045, color.chroma), h: color.hue)
+                    var attributed = AttributedString("\u{2009}@" + label(who) + "\u{2009}")
+                    attributed.link = mentionURL(id)
+                    attributed.foregroundColor = Color(red: fg.0, green: fg.1, blue: fg.2)
+                    chip = Text(attributed)
+                        .font(.body.weight(.semibold))
+                        .customAttribute(AgentMentionFill(color: Color(red: bg.0, green: bg.1, blue: bg.2)))
+                } else {
+                    chip = Text(verbatim: "@" + label(who)).font(.body.weight(.semibold)).foregroundColor(.accentColor)
+                }
+            } else {
+                chip = Text(verbatim: String(match.output.0))
+            }
+            output = Text("\(output)\(prefix)\(chip)")
+            rest = rest[match.range.upperBound...]
+        }
+        return Text("\(output)\(Text(markdown(String(rest))))")
+    }
+
+    static let linkScheme = "family-board-mention"
+
+    private static func mentionURL(_ id: String) -> URL? {
+        var components = URLComponents()
+        components.scheme = linkScheme
+        components.host = "profile"
+        components.queryItems = [URLQueryItem(name: "id", value: id)]
+        return components.url
+    }
+
     private static func markdown(_ text: String) -> AttributedString {
         guard !text.isEmpty else { return AttributedString() }
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
         return (try? AttributedString(markdown: text, options: options)) ?? AttributedString(text)
+    }
+}
+
+struct BoardMessageText: View {
+    let text: String
+    let mentions: [String: Mention]?
+    @Environment(\.colorScheme) private var scheme
+    @State private var selected: Mention?
+
+    var body: some View {
+        Mentions.messageText(text, mentions: mentions, dark: scheme == .dark)
+            .textRenderer(AgentMentionRenderer())
+            .environment(\.openURL, OpenURLAction { url in
+                guard url.scheme == Mentions.linkScheme else { return .systemAction }
+                let id = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+                    .queryItems?.first(where: { $0.name == "id" })?.value
+                guard let id, let mention = mentions?[id], mention.agent == true else { return .discarded }
+                selected = mention
+                return .handled
+            })
+            .alert(
+                selected.map(Mentions.label) ?? "Agent",
+                isPresented: Binding(get: { selected != nil }, set: { if !$0 { selected = nil } }),
+                presenting: selected
+            ) { _ in
+                Button("OK", role: .cancel) {}
+            } message: { mention in
+                if let owner = mention.owner {
+                    Text(verbatim: "\(Agents.label(mention.name)), \(owner)'s assistant")
+                } else {
+                    Text(verbatim: Agents.label(mention.name))
+                }
+            }
+    }
+}
+
+private struct AgentMentionFill: TextAttribute {
+    let color: Color
+}
+
+struct AgentMentionRenderer: TextRenderer {
+    func draw(layout: Text.Layout, in context: inout GraphicsContext) {
+        for line in layout {
+            for run in line {
+                if let fill = run[AgentMentionFill.self] {
+                    let rect = run.typographicBounds.rect.insetBy(dx: 0, dy: 1)
+                    context.fill(Path(roundedRect: rect, cornerRadius: 4), with: .color(fill.color))
+                }
+                context.draw(run)
+            }
+        }
     }
 }
 

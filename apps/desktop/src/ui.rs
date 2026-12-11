@@ -13,7 +13,7 @@ struct ChannelDrag(String);
 use crate::avatars::agent_logo_pixels;
 use crate::models::{
     LiveStatus, Message, Person, OTHER_REACTIONS, TASK_COLUMNS, TOOLBAR_REACTIONS, TaskAction, TaskState, actor_label, agent_label,
-    expand_mentions, initials,
+    initials, mention_index, render_mentions,
 };
 use crate::state::{ActiveModal, AppState, AuthPhase, MainView, SettingsTab};
 use crate::theme::{
@@ -1010,13 +1010,34 @@ fn message_row(
     }
 
     if !msg.text.is_empty() {
-        let rendered = expand_mentions(&msg.text, msg.mentions.as_ref());
-        content = content.child(
-            Markdown::new(&rendered)
-                .selectable(true)
-                .build(kit)
-                .key(format!("md-{}", msg.id)),
-        );
+        let (rendered, mentions) = render_mentions(&msg.text, msg.mentions.as_ref());
+        let mut markdown = Markdown::new(&rendered).selectable(true);
+        if !mentions.is_empty() {
+            let paint: Vec<_> = mentions.iter().map(|mention| {
+                let c = mention.agent_color.unwrap_or(crate::models::AgentColor { chroma: 0.17, hue: 262.0 });
+                let (l, fill, fill_chroma) = if th.dark { (0.87, 0.29, 0.075_f32) } else { (0.39, 0.93, 0.045_f32) };
+                rune::PillStyle::new()
+                    .fg(rune::oklch(l, c.chroma, c.hue))
+                    .bg(rune::oklch(fill, c.chroma.min(fill_chroma), c.hue))
+                    .radius(5.0)
+                    .pad_x(4.0)
+            }).collect();
+            let labels: Vec<_> = mentions.iter().map(|mention| {
+                let kind = agent_label(&mention.name);
+                let name = mention.display_name.as_ref().map(|name| format!("{name} from {kind}")).unwrap_or(kind);
+                match &mention.owner {
+                    Some(owner) => format!("{name}, {owner}'s assistant"),
+                    None => name,
+                }
+            }).collect();
+            let paint_key: Vec<_> = mentions.iter().map(|mention| mention.agent_color.map(|c| (c.hue.to_bits(), c.chroma.to_bits()))).collect();
+            markdown = markdown
+                .link_pill_key((th.dark, paint_key))
+                .link_pill(move |url| Some((*paint.get(mention_index(url)?)?, None)))
+                .link_help_key(&labels)
+                .link_help(move |url| labels.get(mention_index(url)?).cloned());
+        }
+        content = content.child(markdown.build(kit).key(format!("md-{}", msg.id)));
     }
 
     if msg.edited_at.is_some() && !msg.deleted {

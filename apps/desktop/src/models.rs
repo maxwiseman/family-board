@@ -37,6 +37,7 @@ pub struct Mention {
     pub agent: Option<bool>,
     pub owner: Option<String>,
     pub display_name: Option<String>,
+    pub agent_color: Option<AgentColor>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -333,12 +334,13 @@ pub fn initials(name: &str) -> String {
     if letters.is_empty() { "?".into() } else { letters }
 }
 
-/// Replaces `@[actor-id]` tokens in message text with readable `@name` mentions.
-pub fn expand_mentions(text: &str, mentions: Option<&HashMap<String, Mention>>) -> String {
+/// Turn mentions into internal Markdown links that the rich-text renderer styles as chips.
+pub fn render_mentions(text: &str, mentions: Option<&HashMap<String, Mention>>) -> (String, Vec<Mention>) {
     let Some(map) = mentions else {
-        return text.to_string();
+        return (text.to_string(), Vec::new());
     };
     let mut out = String::with_capacity(text.len());
+    let mut chips = Vec::new();
     let mut rest = text;
     while let Some(start) = rest.find("@[") {
         out.push_str(&rest[..start]);
@@ -351,7 +353,16 @@ pub fn expand_mentions(text: &str, mentions: Option<&HashMap<String, Mention>>) 
                 } else {
                     m.name.clone()
                 };
-                out.push_str(&format!("**@{label}**"));
+                // Escape Markdown punctuation from editable display names, not just brackets.
+                let label = label.chars().flat_map(|c| {
+                    [c.is_ascii_punctuation().then_some('\\'), Some(c)].into_iter().flatten()
+                }).collect::<String>();
+                if m.agent == Some(true) {
+                    out.push_str(&format!("[@{label}](#family-board-mention-{})", chips.len()));
+                    chips.push(m.clone());
+                } else {
+                    out.push_str(&format!("**@{label}**"));
+                }
             } else {
                 out.push_str(&rest[start..start + 2 + end + 1]);
             }
@@ -362,7 +373,11 @@ pub fn expand_mentions(text: &str, mentions: Option<&HashMap<String, Mention>>) 
         }
     }
     out.push_str(rest);
-    out
+    (out, chips)
+}
+
+pub fn mention_index(destination: &str) -> Option<usize> {
+    destination.strip_prefix("#family-board-mention-")?.parse().ok()
 }
 
 /// Converts typed `@handle` references into exact `@[actor-id]` tokens before sending.
