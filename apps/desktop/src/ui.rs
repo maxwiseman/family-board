@@ -920,11 +920,11 @@ fn message_reactions(msg: &Message, s: &AppState, th: &BoardTheme, kit: &Kit) ->
             .h(25.0)
             .radius(9.0)
             .center()
-            .fill(if mine { th.muted_soft } else { Color::TRANSPARENT })
+            .fill(if mine { th.primary } else { Color::TRANSPARENT })
             .border(1.0, if mine { th.primary_bright } else { th.border })
             .label(help.clone())
             .help(help)
-            .child(text(caption).font(kit.ty.small_medium).color(th.foreground));
+            .child(text(caption).font(kit.ty.small_medium).color(if mine { th.primary_fg } else { th.foreground }));
         if !pending {
             let id = msg.id.clone();
             let kind = reaction.kind.clone();

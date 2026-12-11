@@ -80,7 +80,7 @@ export function ReactionBadges({
 					<Button
 						key={reaction.kind}
 						size="xs"
-						variant={reaction.mine ? "secondary" : "outline"}
+						variant={reaction.mine ? "default" : "outline"}
 						aria-label={`${label}: ${names}`}
 						aria-pressed={reaction.mine}
 						title={names}
