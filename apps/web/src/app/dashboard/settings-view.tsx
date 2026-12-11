@@ -340,7 +340,11 @@ function ConnectedAssistants() {
 
 	async function updateAgent(
 		profile: string,
-		changes: { name?: string | null; image?: string | null; color?: string | null },
+		changes: {
+			name?: string | null;
+			image?: string | null;
+			color?: string | null;
+		},
 		done: string,
 	) {
 		try {

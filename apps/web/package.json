@@ -35,9 +35,11 @@
     "pg": "^8.23.1",
     "react": "catalog:",
     "react-dom": "catalog:",
+    "remark-breaks": "4.0.0",
     "server-only": "0.0.1",
     "sonner": "catalog:",
     "standardwebhooks": "^1.4.2",
+    "streamdown": "2.8.1",
     "varlock": "catalog:",
     "zod": "catalog:"
   },

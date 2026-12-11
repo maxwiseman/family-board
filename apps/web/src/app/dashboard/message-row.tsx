@@ -28,6 +28,7 @@ import {
 	initials,
 	logoPadding,
 } from "./board-api";
+import { MessageMarkdown } from "./message-markdown";
 import { TaskBadge } from "./tasks";
 
 function SenderAvatar({ message }: { message: BoardMessage }) {
@@ -58,41 +59,6 @@ function SenderAvatar({ message }: { message: BoardMessage }) {
 			<AvatarFallback>{initials(message.author)}</AvatarFallback>
 		</Avatar>
 	);
-}
-
-const MENTION = /@\[([^\]\s]+)\]/g;
-
-/** Message text with `@[actor-id]` mentions shown as names. */
-function MessageText({
-	text,
-	mentions = {},
-}: {
-	text: string;
-	mentions?: BoardMessage["mentions"];
-}) {
-	const parts: ReactNode[] = [];
-	let last = 0;
-	for (const match of text.matchAll(MENTION)) {
-		const who = mentions[match[1] ?? ""];
-		if (!who) continue;
-		parts.push(text.slice(last, match.index));
-		parts.push(
-			<span
-				key={match.index}
-				title={
-					who.agent
-						? `${who.displayName ? `${who.displayName} (${agentLabel(who.name)})` : agentLabel(who.name)} via ${who.owner}`
-						: who.name
-				}
-				className="bg-sidebar-primary/15 text-sidebar-primary rounded-md px-1 font-medium"
-			>
-				@{who.agent ? (who.displayName ?? agentLabel(who.name)) : who.name}
-			</span>,
-		);
-		last = (match.index ?? 0) + match[0].length;
-	}
-	parts.push(text.slice(last));
-	return <>{parts}</>;
 }
 
 export function MessageRow({
@@ -181,9 +147,7 @@ export function MessageRow({
 					</div>
 				)}
 				{message.text && (
-					<p className="leading-relaxed whitespace-pre-wrap">
-						<MessageText text={message.text} mentions={message.mentions} />
-					</p>
+					<MessageMarkdown text={message.text} mentions={message.mentions} />
 				)}
 				<MessageAttachments attachments={message.attachments ?? []} />
 				{onOpenThread && replies > 0 && (
