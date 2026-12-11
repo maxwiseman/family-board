@@ -7,6 +7,11 @@ import {
 	PopoverTitle,
 	PopoverTrigger,
 } from "@family-board/ui/components/popover";
+import {
+	Tooltip,
+	TooltipContent,
+	TooltipTrigger,
+} from "@family-board/ui/components/tooltip";
 import { SmilePlus } from "lucide-react";
 import dynamic from "next/dynamic";
 import { useState } from "react";
@@ -77,19 +82,25 @@ export function ReactionBadges({
 					emoji;
 				const names = reaction.names.join(", ");
 				return (
-					<Button
-						key={reaction.kind}
-						size="xs"
-						variant={reaction.mine ? "default" : "outline"}
-						aria-label={`${label}: ${names}`}
-						aria-pressed={reaction.mine}
-						title={names}
-						disabled={pending}
-						onClick={() => toggle(reaction.kind)}
-					>
-						<span aria-hidden="true">{emoji}</span>
-						{reaction.names.length}
-					</Button>
+					<Tooltip key={reaction.kind}>
+						<TooltipTrigger
+							render={
+								<Button
+									type="button"
+									size="xs"
+									variant={reaction.mine ? "default" : "outline"}
+									aria-label={`${label}: ${names}`}
+									aria-pressed={reaction.mine}
+									disabled={pending}
+									onClick={() => toggle(reaction.kind)}
+								/>
+							}
+						>
+							<span aria-hidden="true">{emoji}</span>
+							{reaction.names.length}
+						</TooltipTrigger>
+						<TooltipContent className="wrap-anywhere">{names}</TooltipContent>
+					</Tooltip>
 				);
 			})}
 		</div>
