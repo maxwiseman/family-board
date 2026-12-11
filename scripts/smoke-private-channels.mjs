@@ -86,6 +86,20 @@ const create = (name, memberIds) =>
 	ok(family(alice, "/channels", { body: { name, memberIds } }));
 const channel = await create("Private test " + token, [bob.id]);
 const second = await create("Second private " + token, [bob.id]);
+const personal = await create("Owner-only " + token, []);
+assert.deepEqual(
+	(
+		await ok(
+			family(alice, "/channels?members=" + encodeURIComponent(personal.path)),
+		)
+	).memberIds,
+	[alice.id],
+);
+assert.ok(
+	!(await ok(family(bob, "/channels"))).channels.some(
+		(c) => c.path === personal.path,
+	),
+);
 const { path } = channel;
 assert.match(path, /^private\/[a-f0-9]{32}$/);
 assert.equal(channel.canManage, true);

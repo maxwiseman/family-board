@@ -524,6 +524,7 @@ export default function Dashboard({
 			</SidebarInset>
 			<NewChannelDialog
 				open={channelDialogOpen}
+				ownerId={session.user.id}
 				onOpenChange={setChannelDialogOpen}
 				onCreate={(path) => {
 					refresh();
@@ -534,6 +535,7 @@ export default function Dashboard({
 			{managing && (
 				<EditChannelAccess
 					channel={managing}
+					ownerId={session.user.id}
 					onClose={() => setManaging(null)}
 				/>
 			)}
@@ -775,22 +777,29 @@ function ErrorAlert({
 
 function ChannelMemberPicker({
 	ids,
+	ownerId,
 	onChange,
 }: {
 	ids: string[];
+	ownerId: string;
 	onChange: (ids: string[]) => void;
 }) {
 	const people = useBoardQuery<{ people: Person[] }>("/api/family/people", 0);
 	return (
 		<fieldset className="max-h-52 space-y-2 overflow-y-auto rounded border p-3">
-			<legend className="px-1 text-sm font-semibold">Family members</legend>
+			<legend className="px-1 text-sm font-semibold">
+				Other family members (optional)
+			</legend>
 			<p className="text-muted-foreground text-xs">
-				Their connected assistants get the same channel access.
+				You’re included automatically. Anyone you add brings their connected
+				assistants.
 			</p>
 			{people.error && <p role="alert">{people.error}</p>}
 			{people.loading && <p>Loading members…</p>}
 			{people.data?.people
-				.filter((person) => !person.agent)
+				.filter(
+					(person) => !person.agent && person.id !== `family:member:${ownerId}`,
+				)
 				.map((person) => {
 					const id = person.id.replace(/^family:member:/, "");
 					return (
@@ -819,10 +828,12 @@ function ChannelMemberPicker({
 
 function NewChannelDialog({
 	open,
+	ownerId,
 	onOpenChange,
 	onCreate,
 }: {
 	open: boolean;
+	ownerId: string;
 	onOpenChange: (open: boolean) => void;
 	onCreate: (path: string) => void;
 }) {
@@ -919,7 +930,13 @@ function NewChannelDialog({
 						/>{" "}
 						Private channel
 					</label>
-					{restricted && <ChannelMemberPicker ids={ids} onChange={setIds} />}
+					{restricted && (
+						<ChannelMemberPicker
+							ids={ids}
+							ownerId={ownerId}
+							onChange={setIds}
+						/>
+					)}
 					<DialogFooter>
 						<Button
 							type="button"
@@ -941,9 +958,11 @@ function NewChannelDialog({
 
 function EditChannelAccess({
 	channel,
+	ownerId,
 	onClose,
 }: {
 	channel: Channel;
+	ownerId: string;
 	onClose: () => void;
 }) {
 	const [ids, setIds] = useState<string[] | null>(null);
@@ -955,7 +974,7 @@ function EditChannelAccess({
 			`/api/family/channels?members=${encodeURIComponent(channel.path)}`,
 		)
 			.then((result) => {
-				if (current) setIds(result.memberIds);
+				if (current) setIds(result.memberIds.filter((id) => id !== ownerId));
 			})
 			.catch((e: unknown) => {
 				if (current)
@@ -964,7 +983,7 @@ function EditChannelAccess({
 		return () => {
 			current = false;
 		};
-	}, [channel.path]);
+	}, [channel.path, ownerId]);
 	async function submit(event: FormEvent) {
 		event.preventDefault();
 		if (!ids) return;
@@ -999,7 +1018,13 @@ function EditChannelAccess({
 						</DialogDescription>
 					</DialogHeader>
 					{error && <p role="alert">{error}</p>}
-					{ids && <ChannelMemberPicker ids={ids} onChange={setIds} />}
+					{ids && (
+						<ChannelMemberPicker
+							ids={ids}
+							ownerId={ownerId}
+							onChange={setIds}
+						/>
+					)}
 					<DialogFooter>
 						<Button
 							type="button"
