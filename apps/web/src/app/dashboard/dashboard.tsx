@@ -72,7 +72,7 @@ import { useLiveBoard } from "./live";
 import { MessageRow } from "./message-row";
 import { type SettingsTab, SettingsView } from "./settings-view";
 import { makeTask, TaskDetails } from "./tasks";
-import { TasksView } from "./tasks-view";
+import { TasksToolbar, TasksView } from "./tasks-view";
 
 const GROUP_WINDOW_MS = 5 * 60 * 1000;
 
@@ -84,6 +84,7 @@ export default function Dashboard({
 	const [channel, setChannel] = useState("general");
 	const [view, setView] = useState<"board" | "tasks" | "settings">("board");
 	const [settingsTab, setSettingsTab] = useState<SettingsTab>("profile");
+	const [taskChannel, setTaskChannel] = useState("");
 	const [selected, setSelected] = useState<string | null>(null);
 	const [search, setSearch] = useState("");
 	const [revision, setRevision] = useState(0);
@@ -246,9 +247,18 @@ export default function Dashboard({
 					<header className="flex h-14 shrink-0 items-center gap-2 px-3">
 						<SidebarTrigger className="md:hidden" />
 						{view === "settings" || view === "tasks" ? (
-							<h1 className="bg-muted rounded-full px-3.5 py-1.5 text-sm font-medium">
-								{view === "settings" ? "Settings" : "Tasks"}
-							</h1>
+							<>
+								<h1 className="bg-muted rounded-full px-3.5 py-1.5 text-sm font-medium">
+									{view === "settings" ? "Settings" : "Tasks"}
+								</h1>
+								{view === "tasks" && (
+									<TasksToolbar
+										channel={taskChannel}
+										onChannelChange={setTaskChannel}
+										channels={channelPaths}
+									/>
+								)}
+							</>
 						) : (
 							<>
 								<h1 className="bg-muted flex min-w-0 items-center gap-1 rounded-full py-1.5 pr-3.5 pl-2.5 text-sm font-medium">
@@ -310,7 +320,7 @@ export default function Dashboard({
 							tasks={tasksQuery.data?.tasks ?? []}
 							loading={tasksQuery.loading}
 							error={tasksQuery.error}
-							channels={channelPaths}
+							channel={taskChannel}
 							selected={selected}
 							onOpenTask={openThread}
 						/>

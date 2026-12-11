@@ -195,7 +195,9 @@ export function AppSidebar({
 									<span>Tasks</span>
 								</SidebarMenuButton>
 								{openTasks > 0 && (
-									<SidebarMenuBadge>{openTasks}</SidebarMenuBadge>
+									<SidebarMenuBadge className="-translate-y-1/2 peer-data-[size=default]/menu-button:top-1/2">
+										{openTasks}
+									</SidebarMenuBadge>
 								)}
 							</SidebarMenuItem>
 						</SidebarMenu>

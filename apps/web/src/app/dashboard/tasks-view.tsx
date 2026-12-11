@@ -1,6 +1,18 @@
 "use client";
 
 import {
+	DndContext,
+	type DragEndEvent,
+	DragOverlay,
+	KeyboardSensor,
+	PointerSensor,
+	TouchSensor,
+	useDraggable,
+	useDroppable,
+	useSensor,
+	useSensors,
+} from "@dnd-kit/core";
+import {
 	Avatar,
 	AvatarFallback,
 	AvatarImage,
@@ -48,7 +60,16 @@ import {
 	MessageSquare,
 	Plus,
 } from "lucide-react";
-import { type FormEvent, useMemo, useState } from "react";
+import {
+	type FormEvent,
+	type HTMLAttributes,
+	type ReactNode,
+	type Ref,
+	useEffect,
+	useMemo,
+	useState,
+} from "react";
+import { toast } from "sonner";
 
 import {
 	agentLogo,
@@ -58,26 +79,131 @@ import {
 	type Message,
 	request,
 } from "./board-api";
-import { actorLabel, TASK_COLUMNS, TaskBadge } from "./tasks";
+import { FittingText, wordPrefixes } from "./fitting-text";
+import {
+	actorLabel,
+	runTaskAction,
+	TASK_COLUMNS,
+	type TaskAction,
+	TaskBadge,
+} from "./tasks";
 
-/** A kanban board of every task across channels; click a card to open its thread. */
+type ColumnKey = (typeof TASK_COLUMNS)[number]["key"];
+
+/**
+ * What dropping a task in a column means on the board, as the actions to run in order, or why
+ * it can't move there. "In progress" belongs to whoever has claimed the task (an agent's lease),
+ * so people can't drag into or out of it, and the board can only reopen failed tasks, not done ones.
+ */
+function planMove(
+	task: Message,
+	to: ColumnKey,
+): { actions: TaskAction[]; needsReason?: true } | { error: string } {
+	const state = task.task?.state;
+	if (!state) return { error: "That isn't a task." };
+	if (to === "doing") {
+		return {
+			error:
+				"In progress is for whoever's working on it. Assign it to an agent and it moves when they pick it up.",
+		};
+	}
+	if (state === "claimed") {
+		return {
+			error: `${actorLabel(task.task?.claim?.actor)} is working on this right now.`,
+		};
+	}
+	if (state === "completed") {
+		return { error: "Done tasks can't be reopened. Start a new task instead." };
+	}
+	if (state === "waiting" && to === "done") {
+		return { error: "This task is waiting on another task to finish first." };
+	}
+	const unstick: TaskAction[] =
+		state === "blocked" ? ["unblock"] : state === "failed" ? ["reopen"] : [];
+	if (to === "todo") return { actions: unstick };
+	if (to === "done") return { actions: [...unstick, "complete"] };
+	// to === "blocked"
+	if (state === "blocked" || state === "failed") return { actions: [] };
+	return { actions: ["block"], needsReason: true };
+}
+
+function columnOf(task: Message): ColumnKey | undefined {
+	return TASK_COLUMNS.find((column) =>
+		(column.states as readonly string[]).includes(task.task?.state ?? ""),
+	)?.key;
+}
+
+/** A kanban board of every task across channels; click a card to open it, drag it to move it. */
 export function TasksView({
 	tasks,
 	loading,
 	error,
-	channels,
+	channel,
 	selected,
 	onOpenTask,
 }: {
 	tasks: Message[];
 	loading: boolean;
 	error?: string;
-	channels: string[];
+	/** Only this channel's tasks, or every channel's when empty. */
+	channel: string;
 	selected: string | null;
 	onOpenTask: (id: string) => void;
 }) {
-	const [channel, setChannel] = useState<string>("");
-	const [creating, setCreating] = useState(false);
+	// Where a dragged card sits until the board confirms the move (optimistic).
+	const [moved, setMoved] = useState<Record<string, ColumnKey>>({});
+	const [dragging, setDragging] = useState<Message | null>(null);
+	const [dragWidth, setDragWidth] = useState<number>();
+	const [blocking, setBlocking] = useState<Message | null>(null);
+	const [reason, setReason] = useState("");
+	const sensors = useSensors(
+		// A short drag threshold, so a plain click still opens the task.
+		useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
+		useSensor(TouchSensor, {
+			activationConstraint: { delay: 200, tolerance: 6 },
+		}),
+		useSensor(KeyboardSensor),
+	);
+
+	// Fresh data from the board replaces any optimistic placement.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: reset whenever tasks reload.
+	useEffect(() => setMoved({}), [tasks]);
+
+	async function move(
+		task: Message,
+		to: ColumnKey,
+		extra: { reason?: string } = {},
+	) {
+		const plan = planMove(task, to);
+		if ("error" in plan) {
+			toast.error(plan.error);
+			return;
+		}
+		if (plan.needsReason && !extra.reason) {
+			setReason("");
+			setBlocking(task);
+			return;
+		}
+		if (plan.actions.length === 0) return;
+		setMoved((current) => ({ ...current, [task.id]: to }));
+		try {
+			for (const action of plan.actions)
+				await runTaskAction(task, action, extra);
+		} catch (error) {
+			setMoved(({ [task.id]: _, ...rest }) => rest);
+			toast.error(
+				error instanceof Error ? error.message : "Couldn't move the task.",
+			);
+		}
+	}
+
+	function onDragEnd(event: DragEndEvent) {
+		setDragging(null);
+		const task = tasks.find((t) => t.id === event.active.id);
+		const to = event.over?.id as ColumnKey | undefined;
+		if (!task || !to || (moved[task.id] ?? columnOf(task)) === to) return;
+		void move(task, to);
+	}
 
 	const columns = useMemo(() => {
 		const visible = tasks.filter(
@@ -89,100 +215,193 @@ export function TasksView({
 		return TASK_COLUMNS.map((column) => ({
 			...column,
 			tasks: visible
-				.filter((task) =>
-					(column.states as readonly string[]).includes(task.task?.state ?? ""),
-				)
+				.filter((task) => (moved[task.id] ?? columnOf(task)) === column.key)
 				// Newest first, so recent work is at the top of each column.
 				.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)),
 		}));
-	}, [tasks, channel]);
+	}, [tasks, channel, moved]);
 
 	return (
 		<div className="flex min-h-0 flex-1 flex-col">
-			<div className="flex shrink-0 flex-wrap items-center gap-2 px-4 pb-3">
-				<DropdownMenu>
-					<DropdownMenuTrigger render={<Button variant="outline" size="sm" />}>
-						<Hash data-icon="inline-start" />
-						{channel || "All channels"}
-						<ChevronDown data-icon="inline-end" />
-					</DropdownMenuTrigger>
-					<DropdownMenuContent align="start">
-						<DropdownMenuGroup>
-							<DropdownMenuRadioGroup
-								value={channel}
-								onValueChange={(value) => setChannel(String(value))}
-							>
-								<DropdownMenuRadioItem value="">
-									All channels
-								</DropdownMenuRadioItem>
-								{channels.map((path) => (
-									<DropdownMenuRadioItem key={path} value={path}>
-										#{path}
-									</DropdownMenuRadioItem>
-								))}
-							</DropdownMenuRadioGroup>
-						</DropdownMenuGroup>
-					</DropdownMenuContent>
-				</DropdownMenu>
-				<Button size="sm" className="ml-auto" onClick={() => setCreating(true)}>
-					<Plus data-icon="inline-start" />
-					New task
-				</Button>
-			</div>
 			{error && (
 				<p role="alert" className="text-destructive px-4 pb-2 text-sm">
 					{error}
 				</p>
 			)}
-			<div className="flex min-h-0 flex-1 gap-3 overflow-x-auto px-4 pb-4">
-				{columns.map((column) => (
-					<section
-						key={column.key}
-						aria-label={column.title}
-						// Share the width evenly, but never narrower than 16rem: past that the board scrolls.
-						className="bg-muted/50 flex min-h-0 min-w-64 flex-1 flex-col rounded-2xl"
-					>
-						<header className="flex items-center gap-2 px-3 pt-3 pb-1 text-sm font-medium">
-							{column.title}
-							<Badge variant="secondary">{column.tasks.length}</Badge>
-						</header>
-						<div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-2 pt-1.5">
-							{loading ? (
-								<>
-									<Skeleton className="h-24 w-full rounded-xl" />
-									<Skeleton className="h-24 w-full rounded-xl" />
-								</>
-							) : column.tasks.length === 0 ? (
-								<p className="text-muted-foreground px-1 py-6 text-center text-xs">
-									Nothing here
-								</p>
-							) : (
-								column.tasks.map((task) => (
-									<TaskCard
-										key={task.id}
-										task={task}
-										active={selected === task.id}
-										onOpen={() => onOpenTask(task.id)}
-									/>
-								))
-							)}
-						</div>
-					</section>
-				))}
-			</div>
-			{!loading && !error && tasks.length === 0 && (
-				<Empty className="absolute inset-0 m-auto h-fit">
+			{!loading &&
+			!error &&
+			columns.every((column) => column.tasks.length === 0) ? (
+				<Empty>
 					<EmptyHeader>
 						<EmptyMedia variant="icon">
 							<ListTodo />
 						</EmptyMedia>
-						<EmptyTitle>No tasks yet</EmptyTitle>
+						<EmptyTitle>
+							{channel ? `No tasks in #${channel}` : "No tasks yet"}
+						</EmptyTitle>
 						<EmptyDescription>
-							Start one here, or turn any thread into a task.
+							Add one with New task, or turn any thread into a task.
 						</EmptyDescription>
 					</EmptyHeader>
 				</Empty>
+			) : (
+				<DndContext
+					sensors={sensors}
+					onDragStart={(event) => {
+						setDragging(tasks.find((t) => t.id === event.active.id) ?? null);
+						setDragWidth(event.active.rect.current.initial?.width);
+					}}
+					onDragCancel={() => setDragging(null)}
+					onDragEnd={onDragEnd}
+				>
+					<div className="flex min-h-0 flex-1 gap-3 overflow-x-auto px-4 pb-4">
+						{columns.map((column) => (
+							<Column
+								key={column.key}
+								id={column.key}
+								title={column.title}
+								// Show whether the card being dragged can land here.
+								dropState={
+									!dragging
+										? undefined
+										: (moved[dragging.id] ?? columnOf(dragging)) === column.key
+											? undefined
+											: "error" in planMove(dragging, column.key)
+												? "invalid"
+												: "valid"
+								}
+							>
+								<header className="flex items-center gap-2 px-3 pt-3 pb-1 text-sm font-medium">
+									{column.title}
+									<Badge variant="secondary">{column.tasks.length}</Badge>
+								</header>
+								<div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-2 pt-1.5">
+									{loading ? (
+										<>
+											<Skeleton className="h-24 w-full rounded-xl" />
+											<Skeleton className="h-24 w-full rounded-xl" />
+										</>
+									) : column.tasks.length === 0 ? (
+										<p className="text-muted-foreground px-1 py-6 text-center text-xs">
+											Nothing here
+										</p>
+									) : (
+										column.tasks.map((task) => (
+											<DraggableTaskCard
+												key={task.id}
+												task={task}
+												active={selected === task.id}
+												onOpen={() => onOpenTask(task.id)}
+											/>
+										))
+									)}
+								</div>
+							</Column>
+						))}
+					</div>
+					<DragOverlay dropAnimation={null}>
+						{dragging ? (
+							<div
+								className="w-64 rotate-1 cursor-grabbing"
+								style={dragWidth ? { width: dragWidth } : undefined}
+							>
+								<TaskCard task={dragging} active={false} onOpen={() => {}} />
+							</div>
+						) : null}
+					</DragOverlay>
+				</DndContext>
 			)}
+			<Dialog
+				open={!!blocking}
+				onOpenChange={(open) => !open && setBlocking(null)}
+			>
+				<DialogContent className="sm:max-w-md">
+					<form
+						className="flex flex-col gap-6"
+						onSubmit={(event) => {
+							event.preventDefault();
+							if (!blocking || !reason.trim()) return;
+							const task = blocking;
+							setBlocking(null);
+							void move(task, "blocked", { reason: reason.trim() });
+						}}
+					>
+						<DialogHeader>
+							<DialogTitle>Block this task</DialogTitle>
+							<DialogDescription>
+								Say what it's waiting on, so whoever picks it up next knows.
+							</DialogDescription>
+						</DialogHeader>
+						<Field>
+							<FieldLabel htmlFor="drag-block-reason">Reason</FieldLabel>
+							<Textarea
+								id="drag-block-reason"
+								value={reason}
+								maxLength={1000}
+								placeholder="Waiting on dates from Mom"
+								onChange={(event) => setReason(event.target.value)}
+							/>
+						</Field>
+						<DialogFooter>
+							<Button
+								type="button"
+								variant="outline"
+								onClick={() => setBlocking(null)}
+							>
+								Cancel
+							</Button>
+							<Button type="submit" disabled={!reason.trim()}>
+								Block task
+							</Button>
+						</DialogFooter>
+					</form>
+				</DialogContent>
+			</Dialog>
+		</div>
+	);
+}
+
+/** The task board's channel filter and New task button, shown in the panel header. */
+export function TasksToolbar({
+	channel,
+	onChannelChange,
+	channels,
+}: {
+	channel: string;
+	onChannelChange: (channel: string) => void;
+	channels: string[];
+}) {
+	const [creating, setCreating] = useState(false);
+	return (
+		<div className="ml-auto flex items-center gap-2">
+			<DropdownMenu>
+				<DropdownMenuTrigger render={<Button variant="outline" size="sm" />}>
+					<Hash data-icon="inline-start" />
+					{channel || "All channels"}
+					<ChevronDown data-icon="inline-end" />
+				</DropdownMenuTrigger>
+				<DropdownMenuContent align="end">
+					<DropdownMenuGroup>
+						<DropdownMenuRadioGroup
+							value={channel}
+							onValueChange={(value) => onChannelChange(String(value))}
+						>
+							<DropdownMenuRadioItem value="">
+								All channels
+							</DropdownMenuRadioItem>
+							{channels.map((path) => (
+								<DropdownMenuRadioItem key={path} value={path}>
+									#{path}
+								</DropdownMenuRadioItem>
+							))}
+						</DropdownMenuRadioGroup>
+					</DropdownMenuGroup>
+				</DropdownMenuContent>
+			</DropdownMenu>
+			<Button size="sm" onClick={() => setCreating(true)}>
+				<Plus data-icon="inline-start" />
+				New task
+			</Button>
 			<NewTaskDialog
 				open={creating}
 				onOpenChange={setCreating}
@@ -193,14 +412,71 @@ export function TasksView({
 	);
 }
 
+function Column({
+	id,
+	title,
+	dropState,
+	children,
+}: {
+	id: ColumnKey;
+	title: string;
+	dropState?: "valid" | "invalid";
+	children: ReactNode;
+}) {
+	const { setNodeRef, isOver } = useDroppable({ id });
+	return (
+		<section
+			ref={setNodeRef}
+			aria-label={title}
+			// Share the width evenly, but never narrower than 16rem: past that the board scrolls.
+			className={cn(
+				"bg-muted/50 flex min-h-0 min-w-64 flex-1 flex-col rounded-2xl ring-2 ring-transparent transition-colors ring-inset",
+				dropState === "valid" && "ring-sidebar-primary/30",
+				dropState === "valid" &&
+					isOver &&
+					"bg-sidebar-primary/10 ring-sidebar-primary/80",
+				dropState === "invalid" && "opacity-50",
+			)}
+		>
+			{children}
+		</section>
+	);
+}
+
+function DraggableTaskCard(props: {
+	task: Message;
+	active: boolean;
+	onOpen: () => void;
+}) {
+	const { setNodeRef, listeners, attributes, isDragging } = useDraggable({
+		id: props.task.id,
+	});
+	return (
+		<TaskCard
+			{...props}
+			ref={setNodeRef}
+			dragProps={{ ...listeners, ...attributes }}
+			// The overlay follows the pointer; leave a faint placeholder behind.
+			className={cn("touch-manipulation", isDragging && "opacity-30")}
+		/>
+	);
+}
+
 function TaskCard({
 	task,
 	active,
 	onOpen,
+	ref,
+	dragProps,
+	className,
 }: {
 	task: Message;
 	active: boolean;
 	onOpen: () => void;
+	ref?: Ref<HTMLButtonElement>;
+	/** dnd-kit's listeners and attributes, applied to the card itself. */
+	dragProps?: HTMLAttributes<HTMLButtonElement>;
+	className?: string;
 }) {
 	const info = task.task;
 	if (!info) return null;
@@ -209,11 +485,14 @@ function TaskCard({
 	const logo = person?.agent ? agentLogo(person.name) : null;
 	return (
 		<button
+			ref={ref}
+			{...dragProps}
 			type="button"
 			onClick={onOpen}
 			aria-current={active || undefined}
 			className={cn(
-				"bg-card ring-foreground/5 hover:ring-foreground/15 dark:ring-foreground/10 flex flex-col gap-2 rounded-xl p-3 text-left text-sm shadow-xs ring-1 transition-colors",
+				className,
+				"bg-card ring-foreground/5 hover:ring-foreground/15 dark:ring-foreground/10 flex w-full flex-col gap-2 rounded-xl p-3 text-left text-sm shadow-xs ring-1 transition-colors",
 				active && "ring-primary/60 hover:ring-primary/60 ring-2",
 			)}
 		>
@@ -230,24 +509,34 @@ function TaskCard({
 					{info.result}
 				</p>
 			)}
-			<div className="text-muted-foreground flex flex-wrap items-center gap-1.5 text-xs">
+			{/* One line: channel and replies keep their size; the person's name gives way. */}
+			<div className="text-muted-foreground flex items-center gap-1.5 text-xs">
 				{info.state === "waiting" || info.state === "failed" ? (
 					<TaskBadge state={info.state} />
 				) : null}
-				<span className="flex items-center gap-0.5">
+				<span className="flex shrink-0 items-center gap-0.5">
 					<Hash className="size-3" />
 					{task.channel}
 				</span>
 				{(task.replyCount ?? 0) > 0 && (
-					<span className="flex items-center gap-1">
+					<span className="flex shrink-0 items-center gap-1">
 						<MessageSquare className="size-3" />
 						{task.replyCount}
 					</span>
 				)}
 				{person && (
-					<span className="ml-auto flex min-w-0 items-center gap-1.5">
-						<span className="truncate">{actorLabel(person)}</span>
-						<Avatar size="sm">
+					<span className="flex min-w-0 flex-1 items-center justify-end gap-1.5">
+						<FittingText
+							className="text-right"
+							// Longest first: "Claude via Max Wiseman", then (the icon says it's
+							// Claude) "Max Wiseman", then "Max".
+							candidates={
+								person.agent
+									? [actorLabel(person), ...wordPrefixes(person.owner ?? "")]
+									: wordPrefixes(person.name)
+							}
+						/>
+						<Avatar size="sm" className="shrink-0">
 							{logo && (
 								<AvatarImage
 									src={logo}

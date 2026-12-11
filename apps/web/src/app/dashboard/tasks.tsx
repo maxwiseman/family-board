@@ -135,7 +135,28 @@ export async function makeTask(message: Message) {
 	}
 }
 
-type Action = "complete" | "block" | "unblock" | "reopen" | "cancel" | "assign";
+export type TaskAction =
+	| "complete"
+	| "block"
+	| "unblock"
+	| "reopen"
+	| "cancel"
+	| "assign";
+type Action = TaskAction;
+
+/** Runs one task action on the board and reloads what it touches. Throws on failure. */
+export async function runTaskAction(
+	message: Message,
+	action: TaskAction,
+	extra: Record<string, unknown> = {},
+) {
+	await request(`/api/family/tasks/${encodeURIComponent(message.id)}`, {
+		method: "POST",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify({ action, ...extra }),
+	});
+	invalidateTask(message);
+}
 
 /** A task's status, who's on it, and what you can do with it: shown atop its thread. */
 export function TaskDetails({ message }: { message: Message }) {
@@ -157,12 +178,7 @@ export function TaskDetails({ message }: { message: Message }) {
 	async function act(action: Action, extra: Record<string, unknown> = {}) {
 		setBusy(action);
 		try {
-			await request(`/api/family/tasks/${encodeURIComponent(message.id)}`, {
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ action, ...extra }),
-			});
-			invalidateTask(message);
+			await runTaskAction(message, action, extra);
 		} catch (error) {
 			toast.error(
 				error instanceof Error ? error.message : "Couldn't update the task.",

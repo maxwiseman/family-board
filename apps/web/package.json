@@ -14,6 +14,7 @@
     "@better-auth/cimd": "1.7.30",
     "@better-auth/mcp": "1.7.30",
     "@better-auth/oauth-provider": "1.7.30",
+    "@dnd-kit/core": "6.3.1",
     "@family-board/auth": "workspace:*",
     "@family-board/db": "workspace:*",
     "@family-board/ui": "workspace:*",
