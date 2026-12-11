@@ -1034,6 +1034,8 @@ fn message_row(
             markdown = markdown
                 .link_pill_key((th.dark, paint_key))
                 .link_pill(move |url| Some((*paint.get(mention_index(url)?)?, None)))
+                // Rune only registers tooltip hit targets when a link handler is present.
+                .on_link_hover(|_: &mut AppState, _, _, _| {})
                 .link_help_key(&labels)
                 .link_help(move |url| labels.get(mention_index(url)?).cloned());
         }
@@ -2888,6 +2890,16 @@ mod reaction_ui_tests {
         runtime.click("modal-submit");
         assert_eq!(runtime.state.threads["7"].message.text, "Pick up groceries for Saturday tacos");
         assert!(runtime.find("msg-edited-7").is_some());
+    }
+
+    #[test]
+    fn agent_mention_exposes_identity_in_desktop_message() {
+        let mut runtime = Runtime::new(AppState::new(true), view, (1180.0, 740.0), Env::new(false, 1.0));
+        runtime.frame(0.0);
+        let link = runtime.elements().into_iter().find(|el|
+            el.role == "link" && el.key.as_deref() == Some("#family-board-mention-0")
+        ).expect("mock message renders dot as an inline mention link");
+        assert_eq!(link.help.as_deref(), Some("dot from ChatGPT, Max Wiseman's assistant"));
     }
 
     #[test]
