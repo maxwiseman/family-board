@@ -44,6 +44,7 @@ export async function listAgents(userId: string) {
 			profile: agentProfile.profile,
 			name: agentProfile.name,
 			color: agentProfile.color,
+			avatarCrop: agentProfile.avatarCrop,
 			hasImage: sql<boolean>`${agentProfile.image} is not null`,
 			updatedAt: agentProfile.updatedAt,
 		})
@@ -55,6 +56,7 @@ export async function listAgents(userId: string) {
 			{
 				displayName: row.name,
 				color: parseStoredColor(row.color) ?? null,
+				avatarCrop: row.avatarCrop,
 				avatar: row.hasImage
 					? `/api/family/agent-avatars/${userId}/${encodeURIComponent(row.profile)}?v=${row.updatedAt.getTime()}`
 					: null,
@@ -70,6 +72,7 @@ export async function listAgents(userId: string) {
 			displayName: custom.get(profile)?.displayName ?? null,
 			color: custom.get(profile)?.color ?? null,
 			avatar: custom.get(profile)?.avatar ?? null,
+			avatarCrop: custom.get(profile)?.avatarCrop ?? true,
 			uri: row.uri,
 			scopes: row.scopes,
 			connectedAt: row.connectedAt?.toISOString() ?? null,

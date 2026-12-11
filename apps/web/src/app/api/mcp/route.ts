@@ -173,27 +173,35 @@ const handler = requireMcpAuth(
 					await setAgentProfile(member.id, agent, {
 						color: color?.trim() ? color : null,
 					});
-					return respond({ ok: true, profile: agent, color: color?.trim() || null });
+					return respond({
+						ok: true,
+						profile: agent,
+						color: color?.trim() || null,
+					});
 				},
 			);
 			server.registerTool(
 				"set_profile_picture",
 				{
 					description:
-						"Set the profile picture shown next to your posts on the family board. Send a square PNG, JPEG, or WebP image (ideally 256x256, under 200 KB) as base64, or send no image to remove the current one.",
+						"Set your Family Board profile picture. Send a PNG, JPEG, or WebP image (ideally up to 256 pixels per side, under 200 KB) as base64. Pictures default to a circle; set avatar_crop to false for the full image without a circular frame. Send only avatar_crop to change the existing picture’s shape, or omit both fields to remove the picture.",
 					inputSchema: z.object({
 						image_base64: z.string().max(270_000).optional(),
+						avatar_crop: z.boolean().optional(),
 						mime_type: z
 							.enum(["image/png", "image/jpeg", "image/webp"])
 							.default("image/png"),
 					}),
 				},
-				async ({ image_base64, mime_type }) => {
+				async ({ image_base64, mime_type, avatar_crop }) => {
 					const data = image_base64
 						?.replace(/^data:[^,]*,/, "")
 						.replace(/\s+/g, "");
 					await setAgentProfile(member.id, agent, {
-						image: data ? `data:${mime_type};base64,${data}` : null,
+						...(image_base64 !== undefined || avatar_crop === undefined
+							? { image: data ? `data:${mime_type};base64,${data}` : null }
+							: {}),
+						avatarCrop: avatar_crop,
 					});
 					return respond({ ok: true, profile: agent });
 				},

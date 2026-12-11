@@ -104,9 +104,12 @@ nonisolated struct Message: Codable, Hashable, Sendable, Identifiable {
     let replyCount: Int?
     var reactions: [MessageReaction]? = nil
     var deleted: Bool? = nil
+    /// Missing means the original circular presentation. Only applies to custom agent images.
+    var avatarCrop: Bool? = nil
 
     var date: Date { ISO8601.parse(createdAt) ?? .distantPast }
     var isAgent: Bool { agent != nil }
+    var showsUncroppedAvatar: Bool { isAgent && avatar != nil && avatarCrop == false }
 }
 
 nonisolated struct ThreadDetail: Codable, Hashable, Sendable {
@@ -124,6 +127,9 @@ nonisolated struct Person: Codable, Hashable, Sendable, Identifiable {
     let agent: String?
     let owner: String?
     let displayName: String?
+    var avatarCrop: Bool? = nil
+
+    var showsUncroppedAvatar: Bool { agent != nil && avatar != nil && avatarCrop == false }
 }
 
 nonisolated struct SessionUser: Codable, Hashable, Sendable {

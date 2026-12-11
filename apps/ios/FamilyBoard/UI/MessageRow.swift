@@ -273,10 +273,14 @@ struct SenderAvatar: View {
     var size: CGFloat = 36
 
     var body: some View {
-        Group {
+        AvatarFrame(size: size, uncropped: message.showsUncroppedAvatar, outlined: true) {
             if let agent = message.agent {
                 if let avatar = message.avatar {
-                    RemoteImage(path: avatar) { bundledAgentLogo(agent) }
+                    RemoteImage(path: avatar, contentMode: message.showsUncroppedAvatar ? .fit : .fill) {
+                        AvatarFrame(size: size, uncropped: false, outlined: message.showsUncroppedAvatar) {
+                            bundledAgentLogo(agent)
+                        }
+                    }
                 } else if let bundled = Agents.bundledLogo(agent, agentName: message.agentName) {
                     Image(uiImage: bundled)
                         .resizable()
@@ -294,9 +298,6 @@ struct SenderAvatar: View {
                 initialsView
             }
         }
-        .frame(width: size, height: size)
-        .clipShape(.circle)
-        .overlay(Circle().strokeBorder(.separator, lineWidth: 0.5))
     }
 
     private var initialsView: some View {
@@ -321,6 +322,26 @@ struct SenderAvatar: View {
             Image(uiImage: bundled).resizable().aspectRatio(contentMode: .fill)
         } else {
             botIcon
+        }
+    }
+}
+
+/// Keep avatar layout stable without applying a circular mask or border to a transparent image.
+struct AvatarFrame<Content: View>: View {
+    let size: CGFloat
+    let uncropped: Bool
+    let outlined: Bool
+    @ViewBuilder var content: () -> Content
+
+    var body: some View {
+        let framed = content().frame(width: size, height: size)
+        if uncropped {
+            framed
+        } else {
+            framed.clipShape(.circle)
+                .overlay {
+                    if outlined { Circle().strokeBorder(.separator, lineWidth: 0.5) }
+                }
         }
     }
 }

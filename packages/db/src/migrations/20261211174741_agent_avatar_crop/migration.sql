@@ -1,0 +1,1 @@
+ALTER TABLE "agent_avatar" ADD COLUMN "avatar_crop" boolean DEFAULT true NOT NULL;

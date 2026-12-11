@@ -4,11 +4,11 @@ use std::sync::OnceLock;
 use rune::Pixels;
 
 /// Decodes PNG, JPEG, WebP, or GIF image bytes into GPU-ready `rune::Pixels`.
-/// Scales very large avatars down to at most 256×256 so memory stays tiny.
+/// Scales very large avatars down to fit 256×256, without cropping the source.
 pub fn decode_image_bytes(bytes: &[u8]) -> Option<Pixels> {
     let img = image::load_from_memory(bytes).ok()?;
     let img = if img.width() > 256 || img.height() > 256 {
-        img.resize_to_fill(256, 256, image::imageops::FilterType::Triangle)
+        img.resize(256, 256, image::imageops::FilterType::Triangle)
     } else {
         img
     };
@@ -58,4 +58,27 @@ pub fn agent_logo_pixels(agent: &str, agent_name: Option<&str>) -> Option<&'stat
         },
     }?;
     store().get(asset)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use image::ImageEncoder;
+
+    #[test]
+    fn scaling_remote_png_keeps_full_aspect_and_alpha() {
+        let mut png = Vec::new();
+        image::codecs::png::PngEncoder::new(&mut png)
+            .write_image(
+                &[0, 255, 0, 70].repeat(512 * 256),
+                512,
+                256,
+                image::ExtendedColorType::Rgba8,
+            )
+            .unwrap();
+
+        let pixels = decode_image_bytes(&png).unwrap();
+        assert_eq!(pixels.size(), (256, 128));
+        assert_eq!(pixels.rgba()[3], 70);
+    }
 }

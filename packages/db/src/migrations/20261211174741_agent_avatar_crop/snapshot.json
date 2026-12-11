@@ -1,0 +1,47 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "722f48c5-9e6a-43e9-b9ad-ff24abd58292",
+  "prevIds": [
+    "e1a1bfa2-5a2e-4f27-b883-6c3f43a6b103"
+  ],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "agent_avatar",
+        "avatar_crop"
+      ],
+      "writes": [
+        "s|col|public.agent_avatar.avatar_crop",
+        "n|col|public.agent_avatar.avatar_crop",
+        "e|col|public.agent_avatar.avatar_crop"
+      ],
+      "reads": [
+        "n|tbl|public.agent_avatar",
+        "n|sch|public"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "agent_avatar",
+        "name": "avatar_crop",
+        "type": "boolean",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "true",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    }
+  ]
+}

@@ -17,6 +17,8 @@ export type Message = {
 	agentColor?: { hue: number; chroma: number };
 	/** A person's profile picture URL, when they've set one. */
 	avatar?: string;
+	/** False keeps a custom assistant avatar uncropped. */
+	avatarCrop?: boolean;
 	text: string;
 	/** Who each `@[actor-id]` in the text is. */
 	mentions?: Record<
@@ -71,6 +73,8 @@ export type Person = {
 	handle: string;
 	name: string;
 	avatar?: string;
+	/** False keeps a custom assistant avatar uncropped. */
+	avatarCrop?: boolean;
 	agent?: string;
 	owner?: string;
 	/** The name the agent gave itself, if any. */

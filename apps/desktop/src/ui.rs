@@ -1,8 +1,9 @@
 use std::collections::HashMap;
 
 use rune::{
-    Color, Cursor, Cx, El, Key, KeyEvent, PayloadHoverPhase, Pixels, ScrollSpec, SystemMaterial,
-    TextEdit, TextStyle, Tx, auto_grow, col, el, icon, row, secret_input, text, text_input,
+    Color, Cursor, Cx, El, Key, KeyEvent, PayloadHoverPhase, Pixels, ScrollSpec, SurfaceFit,
+    SystemMaterial, TextEdit, TextStyle, Tx, auto_grow, col, el, icon, row, secret_input, text,
+    text_input,
 };
 use rune_kit::{Kit, Markdown};
 
@@ -492,7 +493,7 @@ fn sidebar_view(s: &AppState, has_traffic_lights: bool, th: &BoardTheme, kit: &K
             .radius(15.0)
             .clip_rounded(15.0)
             .border(0.5, th.border)
-            .pixels(pixels)
+            .pixels_fit(pixels, SurfaceFit::Fill)
     } else {
         el().key("sidebar-user-avatar")
             .size(30.0, 30.0)
@@ -838,6 +839,22 @@ fn day_divider(day_key: &str, label: &str, th: &BoardTheme, kit: &Kit) -> El {
         .child(el().grow(1.0).h(1.0).fill(th.border))
 }
 
+fn remote_avatar(pixels: &Pixels, size: f32, circle: bool, border: Option<Color>) -> El {
+    let avatar = el().size(size, size);
+    if !circle {
+        return avatar.pixels_fit(pixels, SurfaceFit::Fit);
+    }
+    let radius = size / 2.0;
+    let avatar = avatar
+        .radius(radius)
+        .clip_rounded(radius)
+        .pixels_fit(pixels, SurfaceFit::Fill);
+    match border {
+        Some(color) => avatar.border(0.5, color),
+        None => avatar,
+    }
+}
+
 fn sender_avatar(
     msg: &Message,
     size: f32,
@@ -846,12 +863,12 @@ fn sender_avatar(
 ) -> El {
     let radius = size / 2.0;
     if let Some(pixels) = msg.avatar.as_deref().and_then(|url| remote.get(url)) {
-        return el()
-            .size(size, size)
-            .radius(radius)
-            .clip_rounded(radius)
-            .border(0.5, th.border)
-            .pixels(pixels);
+        return remote_avatar(
+            pixels,
+            size,
+            msg.agent.is_none() || msg.avatar_crop != Some(false),
+            Some(th.border),
+        );
     }
     if let Some(agent) = &msg.agent {
         if let Some(pixels) = agent_logo_pixels(agent, msg.agent_name.as_deref()) {
@@ -1348,11 +1365,13 @@ fn composer_view(
             let avatar = if let Some(pixels) =
                 person.avatar.as_deref().and_then(|url| remote.get(url))
             {
-                el().key(format!("mention-av-{}", person.id))
-                    .size(24.0, 24.0)
-                    .radius(12.0)
-                    .clip_rounded(12.0)
-                    .pixels(pixels)
+                remote_avatar(
+                    pixels,
+                    24.0,
+                    person.agent.is_none() || person.avatar_crop != Some(false),
+                    None,
+                )
+                .key(format!("mention-av-{}", person.id))
             } else if let Some(agent) = &person.agent {
                 if let Some(pixels) = agent_logo_pixels(agent, person.display_name.as_deref()) {
                     el().key(format!("mention-av-{}", person.id))
@@ -2244,7 +2263,7 @@ fn settings_panel(s: &AppState, th: &BoardTheme, kit: &Kit) -> El {
                                         .radius(22.0)
                                         .clip_rounded(22.0)
                                         .border(0.5, th.border)
-                                        .pixels(pixels)
+                                        .pixels_fit(pixels, SurfaceFit::Fill)
                                 } else {
                                     el().size(44.0, 44.0)
                                         .radius(22.0)
@@ -2331,10 +2350,7 @@ fn settings_panel(s: &AppState, th: &BoardTheme, kit: &Kit) -> El {
                         .as_deref()
                         .and_then(|url| s.remote_avatars.get(url))
                     {
-                        el().size(32.0, 32.0)
-                            .radius(16.0)
-                            .clip_rounded(16.0)
-                            .pixels(pixels)
+                        remote_avatar(pixels, 32.0, person.avatar_crop != Some(false), None)
                     } else if let Some(agent) = &person.agent {
                         if let Some(pixels) =
                             agent_logo_pixels(agent, person.display_name.as_deref())
@@ -2404,7 +2420,7 @@ fn settings_panel(s: &AppState, th: &BoardTheme, kit: &Kit) -> El {
                     el().size(32.0, 32.0)
                         .radius(16.0)
                         .clip_rounded(16.0)
-                        .pixels(pixels)
+                        .pixels_fit(pixels, SurfaceFit::Fill)
                 } else {
                     el().size(32.0, 32.0)
                         .radius(16.0)
@@ -2609,7 +2625,7 @@ mod reaction_ui_tests {
     use crate::models::ThreadDetail;
 
     use super::*;
-    use rune::{Env, Runtime};
+    use rune::{Env, PaintCommand, Runtime};
 
     fn test_view(s: &AppState, _: &mut Cx<AppState>) -> El {
         let theme = BoardTheme::new(false);
@@ -2626,6 +2642,72 @@ mod reaction_ui_tests {
             root = root.child(modal_overlay(s, &theme, &kit));
         }
         root
+    }
+
+    #[test]
+    fn sender_avatar_fits_uncropped_agent_and_keeps_legacy_circle() {
+        type Fixtures = (Message, Message, HashMap<String, Pixels>);
+        fn avatar_view(data: &Fixtures, _: &mut Cx<Fixtures>) -> El {
+            let th = BoardTheme::new(false);
+            col()
+                .child(sender_avatar(&data.0, 40.0, &data.2, &th).key("uncropped-avatar"))
+                .child(sender_avatar(&data.1, 40.0, &data.2, &th).key("legacy-avatar"))
+        }
+
+        let mut json = serde_json::json!({
+            "id": "1", "channel": "general", "author": "Dot", "agent": "dot",
+            "text": "Hi", "createdAt": "2026-12-11T17:15:00Z", "avatar": "/dot.png",
+        });
+        let legacy = serde_json::from_value::<Message>(json.clone()).unwrap();
+        json["avatarCrop"] = serde_json::json!(false);
+        let uncropped = serde_json::from_value::<Message>(json).unwrap();
+        let src = Pixels::from_rgba(4, 2, vec![255, 0, 0, 90].repeat(8));
+        let remote = HashMap::from([("/dot.png".to_string(), src)]);
+        let mut runtime = Runtime::new(
+            (uncropped, legacy, remote),
+            avatar_view,
+            (90.0, 120.0),
+            Env::new(false, 1.0),
+        );
+        let frame = runtime.frame_snapshot(0.0);
+        let elements = runtime.elements();
+        let image_for = |key: &str| {
+            frame
+                .snapshot
+                .commands
+                .iter()
+                .find_map(|command| match command {
+                    PaintCommand::Image {
+                        element_index: Some(i),
+                        rect,
+                        crop,
+                        rgba8,
+                        ..
+                    } if elements[*i].key.as_deref() == Some(key) => {
+                        Some(([rect[2], rect[3]], *crop, rgba8[3]))
+                    }
+                    _ => None,
+                })
+                .unwrap()
+        };
+        assert_eq!(
+            image_for("uncropped-avatar"),
+            ([40.0, 20.0], [0.0, 0.0, 1.0, 1.0], 90)
+        );
+        assert_eq!(
+            image_for("legacy-avatar"),
+            ([40.0, 40.0], [0.25, 0.0, 0.75, 1.0], 90)
+        );
+        assert!(!frame.snapshot.commands.iter().any(|command| matches!(
+            command,
+            PaintCommand::Border { element_index: Some(i), .. }
+                if elements[*i].key.as_deref() == Some("uncropped-avatar")
+        )));
+        assert!(frame.snapshot.commands.iter().any(|command| matches!(
+            command,
+            PaintCommand::Border { element_index: Some(i), .. }
+                if elements[*i].key.as_deref() == Some("legacy-avatar")
+        )));
     }
 
     #[test]

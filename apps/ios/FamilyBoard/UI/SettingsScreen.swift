@@ -66,18 +66,14 @@ struct SettingsScreen: View {
                             HStack(spacing: 10) {
                                 let name = agent.displayName ?? Agents.label(agent.agent ?? agent.name)
                                 let tint = agent.agent.map { Agents.color($0, chosen: nil) } ?? Brand.primary
-                                if let key = agent.agent, let logo = Agents.bundledLogo(key, agentName: agent.displayName) {
-                                    Image(uiImage: logo)
-                                        .resizable()
-                                        .aspectRatio(contentMode: .fill)
-                                        .frame(width: 28, height: 28)
-                                        .clipShape(.circle)
+                                if let path = agent.avatar {
+                                    AvatarFrame(size: 28, uncropped: agent.showsUncroppedAvatar, outlined: false) {
+                                        RemoteImage(path: path, contentMode: agent.showsUncroppedAvatar ? .fit : .fill) {
+                                            agentFallback(agent, tint: tint)
+                                        }
+                                    }
                                 } else {
-                                    Image(systemName: "sparkles")
-                                        .font(.caption.weight(.semibold))
-                                        .foregroundStyle(tint)
-                                        .frame(width: 28, height: 28)
-                                        .background(tint.opacity(0.14), in: .circle)
+                                    agentFallback(agent, tint: tint)
                                 }
                                 VStack(alignment: .leading, spacing: 1) {
                                     HStack(spacing: 4) {
@@ -107,6 +103,23 @@ struct SettingsScreen: View {
                 }
                 Button("Cancel", role: .cancel) {}
             }
+        }
+    }
+
+    @ViewBuilder
+    private func agentFallback(_ agent: Person, tint: Color) -> some View {
+        if let key = agent.agent, let logo = Agents.bundledLogo(key, agentName: agent.displayName) {
+            Image(uiImage: logo)
+                .resizable()
+                .aspectRatio(contentMode: .fill)
+                .frame(width: 28, height: 28)
+                .clipShape(.circle)
+        } else {
+            Image(systemName: "sparkles")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(tint)
+                .frame(width: 28, height: 28)
+                .background(tint.opacity(0.14), in: .circle)
         }
     }
 

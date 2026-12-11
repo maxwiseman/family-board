@@ -13,19 +13,18 @@ import {
 	TooltipTrigger,
 } from "@family-board/ui/components/tooltip";
 import { cn } from "@family-board/ui/lib/utils";
-import { Bot, ListTodo, Reply } from "lucide-react";
+import { ListTodo, Reply } from "lucide-react";
 
 import { agentColorCss } from "@/lib/agent-color";
 
+import { AgentAvatar } from "./agent-avatar";
 import { MessageAttachments } from "./attachments";
 import {
 	agentColor,
 	agentLabel,
-	agentLogo,
 	type Message as BoardMessage,
 	formatTime,
 	initials,
-	logoPadding,
 } from "./board-api";
 import { MessageMarkdown } from "./message-markdown";
 import {
@@ -37,24 +36,14 @@ import { TaskBadge } from "./tasks";
 
 function SenderAvatar({ message }: { message: BoardMessage }) {
 	if (message.agent) {
-		const logo = agentLogo(message.agent);
 		return (
-			<Avatar className="mt-0.5">
-				{message.avatar ? (
-					<AvatarImage src={message.avatar} alt="" />
-				) : (
-					logo && (
-						<AvatarImage
-							src={logo}
-							alt=""
-							className={logoPadding(logo, "p-1")}
-						/>
-					)
-				)}
-				<AvatarFallback className={agentColor(message.agent)}>
-					<Bot className="size-4" />
-				</AvatarFallback>
-			</Avatar>
+			<AgentAvatar
+				agent={message.agent}
+				avatar={message.avatar}
+				avatarCrop={message.avatarCrop}
+				className="mt-0.5"
+				fallbackClassName={agentColor(message.agent)}
+			/>
 		);
 	}
 	return (

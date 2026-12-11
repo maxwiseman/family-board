@@ -24,6 +24,7 @@ import {
 	CardHeader,
 	CardTitle,
 } from "@family-board/ui/components/card";
+import { Checkbox } from "@family-board/ui/components/checkbox";
 import {
 	Dialog,
 	DialogContent,
@@ -71,7 +72,7 @@ import {
 	TabsList,
 	TabsTrigger,
 } from "@family-board/ui/components/tabs";
-import { Bot, Pencil, Plug } from "lucide-react";
+import { Pencil, Plug } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { type FormEvent, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -83,12 +84,11 @@ import {
 } from "@/lib/agent-color";
 import { authClient } from "@/lib/auth-client";
 
+import { AgentAvatar } from "./agent-avatar";
 import {
 	agentLabel,
-	agentLogo,
 	clearBoardCache,
 	initials,
-	logoPadding,
 	request,
 	useBoardQuery,
 } from "./board-api";
@@ -101,6 +101,7 @@ type ConnectedAgent = {
 	name: string;
 	profile: string;
 	avatar: string | null;
+	avatarCrop?: boolean;
 	displayName: string | null;
 	color: { hue: number; chroma: number } | null;
 	connectedAt: string | null;
@@ -144,27 +145,39 @@ export function SettingsView({
 
 const PICTURE_SIZE = 256;
 
-/** Crops an image to a centered square and shrinks it, as a small WebP data URL. */
-async function toProfilePicture(file: File) {
+/** Resize a profile picture; keep its full extent unless a square is requested. */
+async function toProfilePicture(file: File, square = true) {
 	const bitmap = await createImageBitmap(file);
-	const side = Math.min(bitmap.width, bitmap.height);
 	const canvas = document.createElement("canvas");
-	canvas.width = PICTURE_SIZE;
-	canvas.height = PICTURE_SIZE;
-	const context = canvas.getContext("2d");
-	if (!context) throw new Error("Couldn't read that image.");
-	context.drawImage(
-		bitmap,
-		(bitmap.width - side) / 2,
-		(bitmap.height - side) / 2,
-		side,
-		side,
-		0,
-		0,
-		PICTURE_SIZE,
-		PICTURE_SIZE,
-	);
-	bitmap.close();
+	try {
+		if (square) {
+			canvas.width = PICTURE_SIZE;
+			canvas.height = PICTURE_SIZE;
+		} else {
+			const scale = Math.min(
+				1,
+				PICTURE_SIZE / Math.max(bitmap.width, bitmap.height),
+			);
+			canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+			canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+		}
+		const context = canvas.getContext("2d");
+		if (!context) throw new Error("Couldn't read that image.");
+		const side = Math.min(bitmap.width, bitmap.height);
+		context.drawImage(
+			bitmap,
+			square ? (bitmap.width - side) / 2 : 0,
+			square ? (bitmap.height - side) / 2 : 0,
+			square ? side : bitmap.width,
+			square ? side : bitmap.height,
+			0,
+			0,
+			canvas.width,
+			canvas.height,
+		);
+	} finally {
+		bitmap.close();
+	}
 	const webp = canvas.toDataURL("image/webp", 0.85);
 	// Safari can't encode WebP and silently returns PNG; that's fine too.
 	return webp.startsWith("data:image/webp")
@@ -316,8 +329,7 @@ function ConnectedAssistants() {
 		revision,
 	);
 
-	const pictureInput = useRef<HTMLInputElement>(null);
-	const [picturing, setPicturing] = useState<string | null>(null);
+	const [picturing, setPicturing] = useState<ConnectedAgent | null>(null);
 
 	const [renaming, setRenaming] = useState<ConnectedAgent | null>(null);
 	const [coloring, setColoring] = useState<ConnectedAgent | null>(null);
@@ -344,6 +356,7 @@ function ConnectedAssistants() {
 			name?: string | null;
 			image?: string | null;
 			color?: string | null;
+			avatarCrop?: boolean;
 		},
 		done: string,
 	) {
@@ -441,25 +454,15 @@ function ConnectedAssistants() {
 				) : (
 					<ItemGroup>
 						{agents.map((agent) => {
-							const logo = agent.avatar ?? agentLogo(agent.profile);
 							const lastUsed = formatDate(agent.lastUsedAt);
 							return (
 								<Item key={agent.clientId} variant="outline">
 									<ItemMedia>
-										<Avatar>
-											{logo && (
-												<AvatarImage
-													src={logo}
-													alt=""
-													className={
-														agent.avatar ? undefined : logoPadding(logo, "p-1")
-													}
-												/>
-											)}
-											<AvatarFallback>
-												<Bot className="size-4" />
-											</AvatarFallback>
-										</Avatar>
+										<AgentAvatar
+											agent={agent.profile}
+											avatar={agent.avatar}
+											avatarCrop={agent.avatarCrop}
+										/>
 									</ItemMedia>
 									<ItemContent>
 										<ItemTitle
@@ -518,13 +521,8 @@ function ConnectedAssistants() {
 													>
 														Change color…
 													</DropdownMenuItem>
-													<DropdownMenuItem
-														onClick={() => {
-															setPicturing(agent.profile);
-															pictureInput.current?.click();
-														}}
-													>
-														Upload picture
+													<DropdownMenuItem onClick={() => setPicturing(agent)}>
+														Edit picture…
 													</DropdownMenuItem>
 													{agent.avatar && (
 														<DropdownMenuItem
@@ -556,22 +554,15 @@ function ConnectedAssistants() {
 					</ItemGroup>
 				)}
 			</CardContent>
-			<input
-				ref={pictureInput}
-				type="file"
-				accept="image/png,image/jpeg,image/webp,image/gif"
-				hidden
-				onChange={async (event) => {
-					const file = event.target.files?.[0];
-					event.target.value = "";
-					if (!file || !picturing) return;
-					try {
-						await setPicture(picturing, await toProfilePicture(file));
-					} catch {
-						toast.error("Couldn't read that image. Try a PNG or JPEG.");
+			{picturing && (
+				<AgentPictureDialog
+					agent={picturing}
+					close={() => setPicturing(null)}
+					save={(changes) =>
+						updateAgent(picturing.profile, changes, "Picture updated")
 					}
-				}}
-			/>
+				/>
+			)}
 			<Dialog
 				open={!!coloring}
 				onOpenChange={(open) => !open && setColoring(null)}
@@ -706,5 +697,102 @@ function ConnectedAssistants() {
 				</AlertDialogContent>
 			</AlertDialog>
 		</Card>
+	);
+}
+
+function AgentPictureDialog({
+	agent,
+	close,
+	save,
+}: {
+	agent: ConnectedAgent;
+	close: () => void;
+	save: (changes: { avatarCrop: boolean; image?: string }) => Promise<boolean>;
+}) {
+	const [avatarCrop, setAvatarCrop] = useState(agent.avatarCrop !== false);
+	const [image, setImage] = useState<string>();
+	const [reading, setReading] = useState(false);
+	const [saving, setSaving] = useState(false);
+	const fileInput = useRef<HTMLInputElement>(null);
+	const changed = !!image || avatarCrop !== (agent.avatarCrop !== false);
+
+	async function submit(event: FormEvent) {
+		event.preventDefault();
+		setSaving(true);
+		try {
+			if (await save({ avatarCrop, image })) close();
+		} finally {
+			setSaving(false);
+		}
+	}
+
+	return (
+		<Dialog open onOpenChange={(open) => !open && close()}>
+			<DialogContent className="sm:max-w-md">
+				<form className="flex flex-col gap-4" onSubmit={submit}>
+					<DialogHeader>
+						<DialogTitle>
+							Picture for {agent.displayName ?? agentLabel(agent.profile)}
+						</DialogTitle>
+						<DialogDescription>
+							Choose how this picture appears next to the assistant’s messages.
+						</DialogDescription>
+					</DialogHeader>
+					<div className="flex items-center gap-3">
+						<AgentAvatar
+							size="lg"
+							agent={agent.profile}
+							avatar={image ?? agent.avatar}
+							avatarCrop={avatarCrop}
+						/>
+						<Button
+							type="button"
+							variant="outline"
+							disabled={reading || saving}
+							onClick={() => fileInput.current?.click()}
+						>
+							{reading ? "Reading image…" : "Choose picture"}
+						</Button>
+						<input
+							ref={fileInput}
+							type="file"
+							accept="image/png,image/jpeg,image/webp,image/gif"
+							hidden
+							onChange={async (event) => {
+								const file = event.target.files?.[0];
+								event.target.value = "";
+								if (!file) return;
+								setReading(true);
+								try {
+									setImage(await toProfilePicture(file, false));
+								} catch {
+									toast.error("Couldn't read that image. Try a PNG or JPEG.");
+								} finally {
+									setReading(false);
+								}
+							}}
+						/>
+					</div>
+					<Field orientation="horizontal">
+						<Checkbox
+							id="agent-avatar-crop"
+							checked={avatarCrop}
+							onCheckedChange={setAvatarCrop}
+						/>
+						<FieldLabel htmlFor="agent-avatar-crop">
+							Crop to a circle
+						</FieldLabel>
+					</Field>
+					<DialogFooter>
+						<Button type="button" variant="outline" onClick={close}>
+							Cancel
+						</Button>
+						<Button type="submit" disabled={!changed || reading || saving}>
+							Save
+						</Button>
+					</DialogFooter>
+				</form>
+			</DialogContent>
+		</Dialog>
 	);
 }

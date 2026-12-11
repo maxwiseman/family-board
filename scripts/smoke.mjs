@@ -235,3 +235,34 @@ if (process.env.REACTION_EVENTS_FIXTURE) {
   writeFileSync(process.env.REACTION_EVENTS_FIXTURE, JSON.stringify(actualEvents), { mode: 0o600 });
 }
 console.log("PASS: native bearer reaction writes generate the expected Board events for roots and replies.");
+
+// Avatar crop is display-only: it applies to every existing post by this actor.
+// Toggling it cannot accidentally clear or re-encode an existing image.
+const pictureTool = (args) => toolCall("tools/call", {name: "set_profile_picture", arguments: args});
+const tinyPng = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jda0AAAAASUVORK5CYII=";
+const agentPost = JSON.parse(sent.content[0].text).id;
+const getAgent = async () => (await call("/api/family/agents")).agents.find(a => a.clientId === client.client_id);
+const updatePicture = (agent, changes) => request("/api/family/agents/profile", {
+  method: "PUT",
+  headers: authHeaders,
+  body: JSON.stringify({profile: agent.profile, ...changes}),
+});
+assert.equal((await pictureTool({image_base64: tinyPng})).isError, undefined);
+assert.equal((await getAgent()).avatarCrop, true, "existing default remains circular");
+assert.equal((await call("/api/family/threads/" + agentPost)).message.avatarCrop, undefined);
+assert.equal((await pictureTool({avatar_crop: false})).isError, undefined);
+const uncroppedAgent = await getAgent();
+assert.equal(uncroppedAgent.avatarCrop, false);
+assert.equal((await call("/api/family/threads/" + agentPost)).message.avatarCrop, false);
+assert.ok((await call("/api/family/people")).people.some(p => p.avatar === uncroppedAgent.avatar && p.avatarCrop === false));
+assert.equal((await call("/api/family/threads/" + post.id)).message.avatarCrop, undefined, "human avatars are unchanged");
+const imageResult = await request(uncroppedAgent.avatar, {headers: authHeaders});
+assert.equal(imageResult.status, 200);
+assert.deepEqual(Buffer.from(await imageResult.arrayBuffer()), Buffer.from(tinyPng, "base64"));
+assert.equal((await updatePicture(uncroppedAgent, {avatarCrop: "false"})).status, 400);
+assert.equal((await updatePicture(uncroppedAgent, {avatarCrop: true})).status, 200);
+assert.equal((await getAgent()).avatarCrop, true);
+assert.equal((await call("/api/family/threads/" + agentPost)).message.avatarCrop, undefined);
+await pictureTool({});
+assert.equal((await getAgent()).avatar, null, "legacy remove-with-no-image still works");
+console.log("PASS: avatar crop updates preserve image bytes, apply to existing posts and mentions, and leave human avatars unchanged.");

@@ -6,17 +6,10 @@ import {
 	AvatarImage,
 } from "@family-board/ui/components/avatar";
 import { cn } from "@family-board/ui/lib/utils";
-import { Bot } from "lucide-react";
 import { type KeyboardEvent, type RefObject, useMemo, useState } from "react";
 
-import {
-	agentLabel,
-	agentLogo,
-	initials,
-	logoPadding,
-	type Person,
-	useBoardQuery,
-} from "./board-api";
+import { AgentAvatar } from "./agent-avatar";
+import { agentLabel, initials, type Person, useBoardQuery } from "./board-api";
 
 /** The `@query` being typed right before the caret, if any. */
 function activeQuery(text: string, caret: number) {
@@ -132,7 +125,6 @@ export function MentionSuggestions({
 			className="bg-popover text-popover-foreground ring-foreground/10 absolute bottom-full left-3 z-10 mb-2 flex w-72 flex-col gap-0.5 rounded-2xl p-1 shadow-md ring-1"
 		>
 			{matches.map((person, index) => {
-				const logo = person.agent ? agentLogo(person.agent) : null;
 				return (
 					<button
 						key={person.handle}
@@ -150,26 +142,19 @@ export function MentionSuggestions({
 								: "hover:bg-muted",
 						)}
 					>
-						<Avatar size="sm">
-							{person.avatar ? (
-								<AvatarImage src={person.avatar} alt="" />
-							) : (
-								logo && (
-									<AvatarImage
-										src={logo}
-										alt=""
-										className={logoPadding(logo, "p-0.5")}
-									/>
-								)
-							)}
-							<AvatarFallback>
-								{person.agent ? (
-									<Bot className="size-3.5" />
-								) : (
-									initials(person.name)
-								)}
-							</AvatarFallback>
-						</Avatar>
+						{person.agent ? (
+							<AgentAvatar
+								size="sm"
+								agent={person.agent}
+								avatar={person.avatar}
+								avatarCrop={person.avatarCrop}
+							/>
+						) : (
+							<Avatar size="sm">
+								{person.avatar && <AvatarImage src={person.avatar} alt="" />}
+								<AvatarFallback>{initials(person.name)}</AvatarFallback>
+							</Avatar>
+						)}
 						<span className="truncate font-medium">
 							{person.agent
 								? (person.displayName ?? agentLabel(person.agent))

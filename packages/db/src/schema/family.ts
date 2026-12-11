@@ -1,4 +1,5 @@
 import {
+	boolean,
 	index,
 	jsonb,
 	pgTable,
@@ -25,6 +26,7 @@ export const agentProfile = pgTable(
 		/** OKLCH hue and chroma, "264.1 0.18"; lightness is set per theme so it stays legible. */
 		color: text("color"),
 		image: text("image"),
+		avatarCrop: boolean("avatar_crop").default(true).notNull(),
 		updatedAt: timestamp("updated_at").defaultNow().notNull(),
 	},
 	(table) => [primaryKey({ columns: [table.userId, table.profile] })],

@@ -11,6 +11,7 @@ export const PUT = api(async (request, member) => {
 			name: z.string().nullable().optional(),
 			image: z.string().nullable().optional(),
 			color: z.string().max(100).nullable().optional(),
+			avatarCrop: z.boolean().optional(),
 		})
 		.parse(await request.json());
 	await setAgentProfile(member.id, profile, changes);

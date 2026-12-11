@@ -209,6 +209,7 @@ async function directory() {
 				profile: agentProfile.profile,
 				name: agentProfile.name,
 				color: agentProfile.color,
+				avatarCrop: agentProfile.avatarCrop,
 				hasImage: sql<boolean>`${agentProfile.image} is not null`,
 				updatedAt: agentProfile.updatedAt,
 			})
@@ -232,6 +233,7 @@ async function directory() {
 				{
 					name: row.name ?? undefined,
 					color: parseStoredColor(row.color),
+					avatarCrop: row.avatarCrop,
 					avatar: row.hasImage
 						? `/api/family/agent-avatars/${row.userId}/${encodeURIComponent(row.profile.toLowerCase())}?v=${row.updatedAt.getTime()}`
 						: undefined,
@@ -318,6 +320,7 @@ function message(m: MessageView, dir: Directory, caller: Identity) {
 	let owner: string | undefined;
 	let agentName: string | undefined;
 	let agentColor: AgentColor | undefined;
+	let avatarCrop: boolean | undefined;
 	if (m.author?.via) {
 		// An agent's handle is `<owner handle>/<profile>`; its name is the profile's shown name.
 		const [ownerHandle = m.author.via.name, profile] =
@@ -332,6 +335,7 @@ function message(m: MessageView, dir: Directory, caller: Identity) {
 		avatar = custom?.avatar;
 		agentName = custom?.name;
 		agentColor = custom?.color;
+		avatarCrop = custom?.avatarCrop;
 		if (agentName) author = `${agentName} (${agent}) via ${owner}`;
 	} else if (m.author) {
 		const known = dir.byHandle.get(m.author.handle.toLowerCase());
@@ -353,7 +357,9 @@ function message(m: MessageView, dir: Directory, caller: Identity) {
 		id: m.id,
 		channel: m.channel,
 		author,
-		...(avatar ? { avatar } : {}),
+		...(avatar
+			? { avatar, ...(avatarCrop === false ? { avatarCrop } : {}) }
+			: {}),
 		...(agent ? { agent, owner } : {}),
 		...(agentName ? { agentName } : {}),
 		...(agentColor ? { agentColor } : {}),
@@ -418,10 +424,16 @@ const agentNameSchema = z
 export async function setAgentProfile(
 	userId: string,
 	profile: string,
-	changes: { name?: string | null; image?: string | null; color?: string | null },
+	changes: {
+		name?: string | null;
+		image?: string | null;
+		color?: string | null;
+		avatarCrop?: boolean;
+	},
 ) {
 	const key = profile.toLowerCase().split("/")[0] ?? profile;
-	const update: { name?: string | null; image?: string | null; color?: string | null } = {};
+	const update: typeof changes = {};
+	if (changes.avatarCrop !== undefined) update.avatarCrop = changes.avatarCrop;
 	if (changes.color !== undefined) {
 		if (changes.color === null) {
 			update.color = null;
@@ -459,7 +471,7 @@ export async function setAgentProfile(
 			target: [agentProfile.userId, agentProfile.profile],
 			set: { ...update, updatedAt: new Date() },
 		});
-	// Nothing left to remember: drop the row.
+	// Nothing left to remember: drop the row unless the member set a non-default crop.
 	await db
 		.delete(agentProfile)
 		.where(
@@ -468,6 +480,7 @@ export async function setAgentProfile(
 				isNull(agentProfile.name),
 				isNull(agentProfile.image),
 				isNull(agentProfile.color),
+				eq(agentProfile.avatarCrop, true),
 			),
 		);
 }
@@ -547,6 +560,7 @@ export const familyBoard = (
 				handle: string;
 				name: string;
 				avatar?: string;
+				avatarCrop?: boolean;
 				agent?: string;
 				owner?: string;
 				/** The name the agent gave itself, if any. */
@@ -576,6 +590,9 @@ export const familyBoard = (
 					agent: who.name,
 					owner: who.owner,
 					avatar: custom?.avatar,
+					...(custom?.avatar && custom.avatarCrop === false
+						? { avatarCrop: false }
+						: {}),
 					...(custom?.name ? { displayName: custom.name } : {}),
 				});
 			}
