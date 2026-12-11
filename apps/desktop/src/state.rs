@@ -28,6 +28,7 @@ pub enum MainView {
 pub enum SettingsTab {
     Profile,
     Assistants,
+    Updates,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -52,7 +53,20 @@ pub enum ActiveModal {
     },
 }
 
+pub enum UpdateStatus {
+    Unavailable,
+    Idle,
+    Checking,
+    Current,
+    Ready(velopack::VelopackAsset),
+    Installing,
+    Restarting,
+    Failed,
+}
+
 pub enum BgEvent {
+    UpdateChecked(Result<Option<velopack::VelopackAsset>, velopack::Error>),
+    UpdateInstall(Result<(), velopack::Error>),
     Restored(Result<SessionUser, String>),
     SignedIn(Result<(String, SessionUser), String>),
     Channels(Result<Vec<Channel>, String>),
@@ -100,6 +114,8 @@ pub enum BgEvent {
 
 pub struct AppState {
     pub mock: bool,
+    updater: Option<Arc<crate::updates::Updater>>,
+    pub update_status: UpdateStatus,
     pub auth: AuthPhase,
     pub user: Option<SessionUser>,
     pub client: BoardClient,
@@ -168,11 +184,22 @@ pub struct AppState {
 }
 
 impl AppState {
+    pub fn channel_name<'a>(&'a self, path: &'a str) -> &'a str {
+        self.channels.iter()
+            .find(|channel| channel.path == path)
+            .map(Channel::display_name)
+            .unwrap_or_else(|| Channel::fallback_name(path))
+    }
+
     pub fn new(mock: bool) -> Self {
         let saved = load_saved_session();
         let (tx, rx) = mpsc::channel();
+        let updater = (!mock).then(crate::updates::Updater::installed).flatten().map(Arc::new);
+        let update_status = if updater.is_some() { UpdateStatus::Idle } else { UpdateStatus::Unavailable };
         let mut state = Self {
             mock,
+            updater,
+            update_status,
             auth: if mock {
                 AuthPhase::SignedIn("u1".into())
             } else if saved.token.is_some() {
@@ -274,6 +301,36 @@ impl AppState {
                 wake();
             }
         }
+    }
+
+    pub fn check_updates(&mut self) {
+        if self.mock || !matches!(self.update_status, UpdateStatus::Idle | UpdateStatus::Current | UpdateStatus::Failed) {
+            return;
+        }
+        let Some(updater) = self.updater.clone() else { return };
+        self.update_status = UpdateStatus::Checking;
+        let tx = self.tx.clone();
+        let waker = self.waker.clone();
+        thread::spawn(move || Self::emit_from_bg(&tx, &waker, BgEvent::UpdateChecked(updater.check())));
+    }
+
+    pub fn can_restart_for_update(&self) -> bool {
+        !self.sending && !self.edit_pending &&
+            self.modal == ActiveModal::None &&
+            self.channel_composer.text.is_empty() &&
+            self.thread_composer.text.is_empty()
+    }
+
+    pub fn install_update(&mut self) {
+        if self.mock || !self.can_restart_for_update() {
+            return;
+        }
+        let (Some(updater), UpdateStatus::Ready(asset)) = (self.updater.clone(), &self.update_status) else { return };
+        let asset = asset.clone();
+        self.update_status = UpdateStatus::Installing;
+        let tx = self.tx.clone();
+        let waker = self.waker.clone();
+        thread::spawn(move || Self::emit_from_bg(&tx, &waker, BgEvent::UpdateInstall(updater.install(&asset))));
     }
 
     pub fn start_restore(&mut self) {
@@ -1249,6 +1306,13 @@ impl AppState {
         while let Ok(ev) = self.rx.try_recv() {
             changed = true;
             match ev {
+                BgEvent::UpdateChecked(Ok(Some(asset))) => self.update_status = UpdateStatus::Ready(asset),
+                BgEvent::UpdateChecked(Ok(None)) => self.update_status = UpdateStatus::Current,
+                BgEvent::UpdateInstall(Ok(())) => self.update_status = UpdateStatus::Restarting,
+                BgEvent::UpdateChecked(Err(err)) | BgEvent::UpdateInstall(Err(err)) => {
+                    eprintln!("Family Board update: {err}");
+                    self.update_status = UpdateStatus::Failed;
+                }
                 BgEvent::Restored(Ok(user)) => {
                     let img = user.image.clone();
                     self.auth = AuthPhase::SignedIn(user.id.clone());

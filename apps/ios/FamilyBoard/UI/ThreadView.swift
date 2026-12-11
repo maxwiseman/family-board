@@ -144,6 +144,7 @@ struct ThreadView: View {
 
 /// Shows task metadata (status, assignee/claim, blocker, result) and quick actions.
 struct TaskDetailCard: View {
+    @Environment(BoardStore.self) private var store
     let message: Message
     let task: TaskInfo
     let busy: Bool
@@ -155,7 +156,7 @@ struct TaskDetailCard: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 TaskBadge(state: task.state)
-                Text("#\(message.channel)")
+                Text("#\(store.channelName(message.channel))")
                     .font(.caption.weight(.medium))
                     .foregroundStyle(.secondary)
                 Spacer()

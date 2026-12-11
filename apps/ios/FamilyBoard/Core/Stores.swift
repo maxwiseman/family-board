@@ -93,6 +93,10 @@ final class BoardStore {
         self.me = me
     }
 
+    func channelName(_ path: String) -> String {
+        channels.value?.first(where: { $0.path == path })?.displayName ?? Channel.fallbackName(for: path)
+    }
+
     func feed(_ channel: String) -> Loadable<[Message]> { feeds[channel] ?? Loadable() }
     func thread(_ id: String) -> Loadable<ThreadDetail> { threads[id] ?? Loadable() }
 

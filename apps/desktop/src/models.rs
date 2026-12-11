@@ -11,7 +11,12 @@ pub struct Channel {
 
 impl Channel {
     pub fn display_name(&self) -> &str {
-        self.name.as_deref().unwrap_or(&self.path)
+        self.name.as_deref().filter(|name| !name.trim().is_empty())
+            .unwrap_or_else(|| Self::fallback_name(&self.path))
+    }
+
+    pub fn fallback_name(path: &str) -> &str {
+        if path.starts_with("private/") { "private channel" } else { path }
     }
 }
 

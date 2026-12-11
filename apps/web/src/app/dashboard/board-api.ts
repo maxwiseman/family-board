@@ -74,6 +74,18 @@ export type TaskInfo = {
 	result: string | null;
 	reason: string | null;
 };
+export function channelLabel(
+	path: string,
+	labels?: Record<string, string>,
+): string {
+	const name = labels?.[path];
+	return typeof name === "string" && name.trim()
+		? name.trim()
+		: path.startsWith("private/")
+			? "private channel"
+			: path;
+}
+
 export type Channel = {
 	path: string;
 	name?: string;

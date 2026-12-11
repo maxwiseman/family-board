@@ -74,6 +74,7 @@ import { toast } from "sonner";
 
 import {
 	agentLogo,
+	channelLabel,
 	initials,
 	invalidateBoard,
 	logoPadding,
@@ -140,6 +141,7 @@ export function TasksView({
 	loading,
 	error,
 	channel,
+	channelLabels,
 	selected,
 	onOpenTask,
 }: {
@@ -148,6 +150,7 @@ export function TasksView({
 	error?: string;
 	/** Only this channel's tasks, or every channel's when empty. */
 	channel: string;
+	channelLabels: Record<string, string>;
 	selected: string | null;
 	onOpenTask: (id: string) => void;
 }) {
@@ -239,7 +242,9 @@ export function TasksView({
 							<ListTodo />
 						</EmptyMedia>
 						<EmptyTitle>
-							{channel ? `No tasks in #${channel}` : "No tasks yet"}
+							{channel
+								? `No tasks in #${channelLabel(channel, channelLabels)}`
+								: "No tasks yet"}
 						</EmptyTitle>
 						<EmptyDescription>
 							Add one with New task, or turn any thread into a task.
@@ -294,6 +299,7 @@ export function TasksView({
 											<DraggableTaskCard
 												key={task.id}
 												task={task}
+												channelName={channelLabel(task.channel, channelLabels)}
 												active={selected === task.id}
 												onOpen={() => onOpenTask(task.id)}
 											/>
@@ -309,7 +315,12 @@ export function TasksView({
 								className="w-64 rotate-1 cursor-grabbing"
 								style={dragWidth ? { width: dragWidth } : undefined}
 							>
-								<TaskCard task={dragging} active={false} onOpen={() => {}} />
+								<TaskCard
+									task={dragging}
+									channelName={channelLabel(dragging.channel, channelLabels)}
+									active={false}
+									onOpen={() => {}}
+								/>
 							</div>
 						) : null}
 					</DragOverlay>
@@ -370,10 +381,12 @@ export function TasksToolbar({
 	channel,
 	onChannelChange,
 	channels,
+	channelLabels,
 }: {
 	channel: string;
 	onChannelChange: (channel: string) => void;
 	channels: string[];
+	channelLabels: Record<string, string>;
 }) {
 	const [creating, setCreating] = useState(false);
 	return (
@@ -382,7 +395,7 @@ export function TasksToolbar({
 				<DropdownMenuTrigger render={<Button variant="outline" size="sm" />}>
 					<Hash data-icon="inline-start" />
 					<span className="max-w-28 truncate sm:max-w-none">
-						{channel || "All channels"}
+						{channel ? channelLabel(channel, channelLabels) : "All channels"}
 					</span>
 					<ChevronDown data-icon="inline-end" />
 				</DropdownMenuTrigger>
@@ -397,7 +410,7 @@ export function TasksToolbar({
 							</DropdownMenuRadioItem>
 							{channels.map((path) => (
 								<DropdownMenuRadioItem key={path} value={path}>
-									#{path}
+									#{channelLabel(path, channelLabels)}
 								</DropdownMenuRadioItem>
 							))}
 						</DropdownMenuRadioGroup>
@@ -412,6 +425,7 @@ export function TasksToolbar({
 				open={creating}
 				onOpenChange={setCreating}
 				channels={channels}
+				channelLabels={channelLabels}
 				defaultChannel={channel || "general"}
 			/>
 		</div>
@@ -452,6 +466,7 @@ function Column({
 
 function DraggableTaskCard(props: {
 	task: Message;
+	channelName: string;
 	active: boolean;
 	onOpen: () => void;
 }) {
@@ -471,6 +486,7 @@ function DraggableTaskCard(props: {
 
 function TaskCard({
 	task,
+	channelName,
 	active,
 	onOpen,
 	ref,
@@ -478,6 +494,7 @@ function TaskCard({
 	className,
 }: {
 	task: Message;
+	channelName: string;
 	active: boolean;
 	onOpen: () => void;
 	ref?: Ref<HTMLButtonElement>;
@@ -523,7 +540,7 @@ function TaskCard({
 				) : null}
 				<span className="flex shrink-0 items-center gap-0.5">
 					<Hash className="size-3" />
-					{task.channel}
+					{channelName}
 				</span>
 				{(task.replyCount ?? 0) > 0 && (
 					<span className="flex shrink-0 items-center gap-1">
@@ -570,11 +587,13 @@ function NewTaskDialog({
 	open,
 	onOpenChange,
 	channels,
+	channelLabels,
 	defaultChannel,
 }: {
 	open: boolean;
 	onOpenChange: (open: boolean) => void;
 	channels: string[];
+	channelLabels: Record<string, string>;
 	defaultChannel: string;
 }) {
 	const [text, setText] = useState("");
@@ -652,7 +671,7 @@ function NewTaskDialog({
 									}
 								>
 									<Hash data-icon="inline-start" />
-									{channel}
+									{channelLabel(channel, channelLabels)}
 									<ChevronDown data-icon="inline-end" className="ml-auto" />
 								</DropdownMenuTrigger>
 								<DropdownMenuContent align="start">
@@ -663,7 +682,7 @@ function NewTaskDialog({
 										>
 											{channels.map((path) => (
 												<DropdownMenuRadioItem key={path} value={path}>
-													#{path}
+													#{channelLabel(path, channelLabels)}
 												</DropdownMenuRadioItem>
 											))}
 										</DropdownMenuRadioGroup>

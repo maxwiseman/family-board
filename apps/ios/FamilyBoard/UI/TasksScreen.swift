@@ -198,14 +198,14 @@ struct TasksScreen: View {
                                 selectedChannel = name
                             } label: {
                                 if selectedChannel == name {
-                                    Label("#\(name)", systemImage: "checkmark")
+                                    Label("#\(store.channelName(name))", systemImage: "checkmark")
                                 } else {
-                                    Text("#\(name)")
+                                    Text("#\(store.channelName(name))")
                                 }
                             }
                         }
                     } label: {
-                        Label(selectedChannel.map { "#\($0)" } ?? "All Channels", systemImage: "line.3.horizontal.decrease")
+                        Label(selectedChannel.map { "#\(store.channelName($0))" } ?? "All Channels", systemImage: "line.3.horizontal.decrease")
                     }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
@@ -291,6 +291,7 @@ struct TasksScreen: View {
 }
 
 private struct TaskRow: View {
+    @Environment(BoardStore.self) private var store
     let message: Message
 
     var body: some View {
@@ -316,7 +317,7 @@ private struct TaskRow: View {
             }
 
             HStack(spacing: 8) {
-                Text("#\(message.channel)")
+                Text("#\(store.channelName(message.channel))")
                     .font(.caption.weight(.medium))
                     .foregroundStyle(.secondary)
 
@@ -366,7 +367,7 @@ private struct NewTaskSheet: View {
                 Section("Channel") {
                     Picker("Channel", selection: $channel) {
                         ForEach(channels, id: \.self) { name in
-                            Text("#\(name)").tag(name)
+                            Text("#\(store.channelName(name))").tag(name)
                         }
                     }
                     .pickerStyle(.menu)

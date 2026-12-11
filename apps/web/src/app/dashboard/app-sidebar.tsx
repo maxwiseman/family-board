@@ -65,7 +65,7 @@ import { useId, useState } from "react";
 
 import { authClient } from "@/lib/auth-client";
 
-import { initials, prefetchBoard } from "./board-api";
+import { channelLabel, initials, prefetchBoard } from "./board-api";
 import type { LiveStatus } from "./live";
 import type { SettingsTab } from "./settings-view";
 
@@ -213,7 +213,7 @@ export function AppSidebar({
 									<div className="bg-sidebar-accent text-sidebar-accent-foreground ring-sidebar-border flex h-8 items-center gap-2 rounded-md px-2 text-sm font-medium shadow-md ring-1">
 										<Hash className="size-4 shrink-0 opacity-70" />
 										<span className="truncate">
-											{channelLabels[draggingChannel] ?? draggingChannel}
+											{channelLabel(draggingChannel, channelLabels)}
 										</span>
 									</div>
 								) : null}
@@ -423,7 +423,7 @@ function DraggableChannelItem({
 				{...attributes}
 			>
 				{label ? <LockKeyhole /> : <Hash />}
-				<span>{label ?? path}</span>
+				<span>{label ?? channelLabel(path)}</span>
 			</SidebarMenuButton>
 		</SidebarMenuItem>
 	);

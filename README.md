@@ -153,3 +153,71 @@ to a temporary file for both `bun scripts/smoke-private-channels.mjs` and
 `cd apps/web && bun x varlock run -- bun --conditions=react-server scripts/test-legacy-wildcard.ts`.
 `cd apps/web && bun x varlock run -- bun --conditions=react-server scripts/test-mcp-events.ts`
 also tests queued webhook revocation with a local signed receiver.
+
+## Family Board desktop releases
+
+The Rune client ships as **Family Board**, not the loose Cargo executable.
+Installed copies automatically check/download on launch, and Settings → Updates
+can check manually. The app lets you choose when to restart and only enables
+that button once your composer drafts are clear. Sign-ins and preferences live
+outside the application bundle and survive replacements. Preview mode and developer binaries
+don't download anything.
+
+### Build and stage an installer
+
+Requirements: Rust, Python 3.11+, OpenSSL 3, and the [Velopack CLI](https://docs.velopack.io/getting-started/rust)
+version matching `apps/desktop/Cargo.toml` (`dotnet tool install -g vpk --version 1.2.161`
+with .NET 10). On Mac, use full Xcode for the shared Liquid Glass icon. Run on a
+native Apple Silicon Mac, Intel Mac, or x64 Windows machine for that build:
+
+```sh
+python3 scripts/package-desktop.py /path/to/new/staging-folder --test
+```
+
+The **local test** identifier is separate and has no update feed. Do not distribute
+these unsigned artifacts. On a development Mac, use `--local-app` in place of
+`--test` to make a locally signed **Family Board.app** with the real Dock name
+and icon, without installing Velopack's CLI. Open the bundle instead of running
+the loose executable with Cargo. It does not self-update.
+
+For a shareable release, omit these flags and set:
+
+- `FAMILY_BOARD_UPDATE_URL`: a static HTTPS directory without redirects, e.g.
+  `https://<your-download-host>/family-board`. This is baked into the binary,
+  independent of the configurable board server URL. Do not put a token in it.
+- `FAMILY_BOARD_UPDATE_SIGNING_KEY`: path to the release Ed25519 private key
+  (`openssl genpkey -algorithm Ed25519 -out /secure/path/update-key.pem` once).
+  Keep it in a restricted secret store outside the repo; never upload it.
+- `FAMILY_BOARD_UPDATE_PUBLIC_KEY`: 32 raw public-key bytes rendered as 64 hex
+  digits. On macOS/Linux, derive with
+  `openssl pkey -in /secure/path/update-key.pem -pubout -outform DER | tail -c 32 | xxd -p -c 32`.
+  Pin this same key in each release; changing it requires old clients to reinstall.
+- macOS: `FAMILY_BOARD_MAC_APP_IDENTITY`, `FAMILY_BOARD_MAC_INSTALLER_IDENTITY`
+  (Developer ID, not Apple Development) and `FAMILY_BOARD_MAC_NOTARY_PROFILE`
+  (the locally configured `notarytool` keychain profile).
+- Windows: `FAMILY_BOARD_WINDOWS_SIGN_TEMPLATE`, a Velopack custom Authenticode
+  signing command containing the `{{file}}` placeholder. Use a trusted
+  timestamped signer; don't put signing passwords on the command line.
+
+Bump the version in `apps/desktop/Cargo.toml`, update its lockfile, test, then
+build with the same feed URL and key per platform. Never reuse a released
+version for different bytes.
+
+Stage only the generated installer and full `.nupkg` at the appropriate
+`mac-arm64/`, `mac-x64/`, or `win-x64/` directory under the update URL. Publish
+`signed-release.json` **last**, after checking that the package and installer
+are reachable over HTTPS. Cache immutable versioned packages, but give the
+feed a low TTL or `Cache-Control: no-cache`. No GitHub credentials or private
+source need to ship with the client. The feed's signature binds it to its
+platform, and package size and SHA-256 are verified again before applying.
+The board itself still requires an invitation and account.
+
+For the hosted Family Board deployment, the update base is
+`https://family-board.maxw.ai/desktop-updates`. The route is off unless
+`FAMILY_BOARD_DESKTOP_DISTRIBUTION=unlisted`. When enabled, it streams only
+recognized release filenames from private Blob paths under
+`desktop-releases/v1/<channel>/`. Upload the installer using an immutable name
+such as `Family-Board-0.1.0-mac-arm64.pkg` and leave the full package filename
+unchanged. Replace the signed feed last. Do not put uploads, account data,
+credentials, signing keys, or source archives in these paths. An installer
+link does not grant access to any board or channel.

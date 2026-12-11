@@ -1,4 +1,8 @@
 #![forbid(unsafe_code)]
+#![cfg_attr(
+    all(target_os = "windows", not(debug_assertions)),
+    windows_subsystem = "windows"
+)]
 
 mod api;
 mod avatars;
@@ -6,6 +10,7 @@ mod models;
 mod state;
 mod theme;
 mod ui;
+mod updates;
 
 use rune::{App, AppSpec, Chrome, Key, KeyEvent, Tx};
 
@@ -41,6 +46,10 @@ fn on_key(s: &mut AppState, ev: &KeyEvent, _: &mut Tx) -> bool {
 }
 
 fn main() {
+    // Never auto-apply cached packages outside our authenticated update path.
+    velopack::VelopackApp::build()
+        .set_auto_apply_on_startup(false)
+        .run();
     let chrome = Chrome {
         full_size_content: true,
         traffic_lights: Some((16.0, 18.0)),
@@ -50,8 +59,15 @@ fn main() {
     let spec = AppSpec::<AppState> {
         setup: Some(|s: &mut AppState, waker| {
             s.set_waker(Box::new(move || waker()));
+            s.check_updates();
         }),
-        poll: Some(|s: &mut AppState, _, _: &mut Tx| s.poll_events()),
+        poll: Some(|s: &mut AppState, _, tx: &mut Tx| {
+            let changed = s.poll_events();
+            if matches!(s.update_status, state::UpdateStatus::Restarting) {
+                tx.quit();
+            }
+            changed
+        }),
         on_key: Some(on_key),
         scenes: &[
             ("board", |s| {

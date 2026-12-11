@@ -7,7 +7,7 @@ struct ChannelView: View {
     @Binding var path: [Route]
 
     var body: some View {
-        let title = store.channels.value?.first(where: { $0.path == channel })?.displayName ?? channel
+        let title = store.channelName(channel)
         let feed = store.feed(channel)
         let messages = feed.value ?? []
         ScrollView {

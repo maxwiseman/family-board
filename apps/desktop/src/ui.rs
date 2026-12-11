@@ -15,7 +15,7 @@ use crate::models::{
     LiveStatus, Message, Person, OTHER_REACTIONS, TASK_COLUMNS, TOOLBAR_REACTIONS, TaskAction, TaskState, actor_label, agent_label,
     initials, mention_index, render_mentions,
 };
-use crate::state::{ActiveModal, AppState, AuthPhase, MainView, SettingsTab};
+use crate::state::{ActiveModal, AppState, AuthPhase, MainView, SettingsTab, UpdateStatus};
 use crate::theme::{
     ARROW_UP, BoardTheme, CHECK, HAND, HASH, HOUSE, LIST_TODO, MESSAGE_SQUARE, PAPERCLIP, PLUS,
     REFRESH, REPLY, SEARCH, SETTINGS, SMILE_PLUS, SPARKLES, X_ICON,
@@ -227,7 +227,13 @@ fn sign_in_view(s: &AppState, th: &BoardTheme, kit: &Kit) -> El {
         .center()
         .fill(th.sidebar)
         .window_drag()
-        .child(card.child(sign_in_btn).child(mock_btn))
+        .child(card.child(sign_in_btn).child(mock_btn).child(
+            if matches!(s.update_status, UpdateStatus::Ready(_)) {
+                update_controls(s, th, kit)
+            } else {
+                el()
+            },
+        ))
 }
 
 // MARK: - Signed-in Workspace
@@ -591,6 +597,18 @@ fn sidebar_view(s: &AppState, has_traffic_lights: bool, th: &BoardTheme, kit: &K
                         .child(tasks_row),
                 ),
         )
+        .child(if matches!(s.update_status, UpdateStatus::Ready(_)) {
+            el().key("sidebar-update-ready")
+                .w_full().h(34.0).center().radius(8.0)
+                .fill(th.primary).cursor(Cursor::Pointer)
+                .child(text("Update ready").font(kit.ty.small_medium).color(th.primary_fg))
+                .on_press(|s: &mut AppState| {
+                    s.view = MainView::Settings;
+                    s.settings_tab = SettingsTab::Updates;
+                })
+        } else {
+            el()
+        })
         .child(footer)
 }
 
@@ -629,6 +647,7 @@ fn header_pill(th: &BoardTheme, _kit: &Kit, prefix_hash: bool, title: &str) -> E
 // MARK: - Channel Board Panel
 
 fn board_panel(s: &AppState, th: &BoardTheme, kit: &Kit) -> El {
+    let title = s.channel_name(&s.active_channel);
     let search_box = row()
         .key("search-box")
         .w(200.0)
@@ -673,7 +692,7 @@ fn board_panel(s: &AppState, th: &BoardTheme, kit: &Kit) -> El {
                 .center_y()
                 .justify_between()
                 .window_drag()
-                .child(header_pill(th, kit, true, &s.active_channel))
+                .child(header_pill(th, kit, true, title))
                 .child(row().gap(6.0).center_y().child(search_box).child(refresh_btn)),
         )
         .child(el().w_full().h(1.0).fill(th.border));
@@ -709,14 +728,13 @@ fn board_panel(s: &AppState, th: &BoardTheme, kit: &Kit) -> El {
             .pb(16.0)
             .gap(4.0)
             .child(
-                text(format!("#{}", s.active_channel))
+                text(format!("#{title}"))
                     .font(TextStyle::new(22.0, 700.0))
                     .color(th.foreground),
             )
             .child(
                 text(format!(
-                    "This is the very beginning of the #{} channel.",
-                    s.active_channel
+                    "This is the very beginning of the #{title} channel."
                 ))
                 .font(kit.ty.ui)
                 .color(th.muted_fg),
@@ -788,7 +806,7 @@ fn board_panel(s: &AppState, th: &BoardTheme, kit: &Kit) -> El {
         .justify_end()
         .child(composer_view(
             "channel-composer",
-            &format!("Message #{}", s.active_channel),
+            &format!("Message #{title}"),
             &s.channel_composer,
             s.sending,
             s.send_error.as_deref(),
@@ -1552,7 +1570,7 @@ fn tasks_panel(s: &AppState, th: &BoardTheme, kit: &Kit) -> El {
                 .border(1.0, th.border)
                 .cursor(Cursor::Pointer)
                 .child(
-                    text(format!("#{}", ch.path))
+                    text(format!("#{}", ch.display_name()))
                         .font(kit.ty.small_medium)
                         .color(if is_on { th.foreground } else { th.muted_fg }),
                 )
@@ -1644,7 +1662,7 @@ fn tasks_panel(s: &AppState, th: &BoardTheme, kit: &Kit) -> El {
             .child(icon(&LIST_TODO, 28.0).color(th.muted_fg))
             .child(
                 text(match &s.task_channel_filter {
-                    Some(ch) => format!("No tasks in #{ch}"),
+                    Some(ch) => format!("No tasks in #{}", s.channel_name(ch)),
                     None => "No tasks yet".to_string(),
                 })
                 .font(kit.ty.ui_medium)
@@ -1706,7 +1724,7 @@ fn tasks_panel(s: &AppState, th: &BoardTheme, kit: &Kit) -> El {
                 for task in &items {
                     let active = s.selected_thread.as_deref() == Some(task.id.as_str());
                     let is_dragging = s.dragging_task.as_deref() == Some(task.id.as_str());
-                    cards = cards.child(task_card(task, active, is_dragging, &s.remote_avatars, th, kit));
+                    cards = cards.child(task_card(task, active, is_dragging, s, th, kit));
                 }
             }
 
@@ -1795,10 +1813,11 @@ fn task_card(
     msg: &Message,
     active: bool,
     is_dragging: bool,
-    remote: &HashMap<String, Pixels>,
+    s: &AppState,
     th: &BoardTheme,
     kit: &Kit,
 ) -> El {
+    let remote = &s.remote_avatars;
     let id = msg.id.clone();
     let drag_id = msg.id.clone();
     let mut card = col()
@@ -1881,7 +1900,7 @@ fn task_card(
     }
 
     let mut left = row().gap(8.0).center_y().child(
-        text(format!("#{}", msg.channel))
+        text(format!("#{}", s.channel_name(&msg.channel)))
             .font(TextStyle::new(11.5, 500.0))
             .color(th.muted_fg),
     );
@@ -1937,9 +1956,9 @@ fn task_card(
 fn thread_panel(s: &AppState, thread_id: &str, th: &BoardTheme, kit: &Kit) -> El {
     let detail = s.threads.get(thread_id);
     let is_task = detail.is_some_and(|d| d.message.task.is_some());
-    let channel_name = detail
-        .map(|d| d.message.channel.clone())
-        .unwrap_or_else(|| s.active_channel.clone());
+    let channel_name = s.channel_name(
+        detail.map_or(s.active_channel.as_str(), |d| &d.message.channel),
+    );
 
     let header_left = row()
         .gap(8.0)
@@ -2215,6 +2234,31 @@ fn task_detail_card(msg: &Message, state: TaskState, th: &BoardTheme, kit: &Kit)
 
 // MARK: - Settings Panel (centered & matching website Profile / Assistants tabs)
 
+fn update_controls(s: &AppState, th: &BoardTheme, kit: &Kit) -> El {
+    let can_restart = s.can_restart_for_update();
+    let (label, action): (String, Option<(&str, fn(&mut AppState))>) = match &s.update_status {
+        UpdateStatus::Unavailable => ("Updates are available in the installed desktop app.".into(), None),
+        UpdateStatus::Idle => ("Automatically checked when Family Board opens.".into(), Some(("Check for updates", AppState::check_updates))),
+        UpdateStatus::Checking => ("Checking for and downloading updates…".into(), None),
+        UpdateStatus::Current => ("You’re up to date.".into(), Some(("Check again", AppState::check_updates))),
+        UpdateStatus::Ready(asset) if can_restart => (format!("Version {} is ready.", asset.Version), Some(("Restart to update", AppState::install_update))),
+        UpdateStatus::Ready(_) => ("Send or clear your drafts before restarting.".into(), None),
+        UpdateStatus::Installing | UpdateStatus::Restarting => ("Restarting to install the update…".into(), None),
+        UpdateStatus::Failed => ("Couldn’t update. You can keep using this version.".into(), Some(("Try again", AppState::check_updates))),
+    };
+    let mut panel = col().key("desktop-update-controls").gap(8.0)
+        .child(text(label).font(kit.ty.small).color(th.muted_fg));
+    if let Some((caption, on_press)) = action {
+        panel = panel.child(row().child(
+            el().key("desktop-update-action").px(12.0).h(32.0).center()
+                .radius(8.0).fill(th.primary).cursor(Cursor::Pointer)
+                .child(text(caption.to_string()).font(kit.ty.small_medium).color(th.primary_fg))
+                .on_press(on_press),
+        ));
+    }
+    panel
+}
+
 fn settings_panel(s: &AppState, th: &BoardTheme, kit: &Kit) -> El {
     let header = col()
         .key("settings-header")
@@ -2258,7 +2302,8 @@ fn settings_panel(s: &AppState, th: &BoardTheme, kit: &Kit) -> El {
         .radius(10.0)
         .fill(th.muted_soft)
         .child(tab_btn("tab-profile", "Profile", SettingsTab::Profile))
-        .child(tab_btn("tab-assistants", "Assistants", SettingsTab::Assistants));
+        .child(tab_btn("tab-assistants", "Assistants", SettingsTab::Assistants))
+        .child(tab_btn("tab-updates", "Updates", SettingsTab::Updates));
 
     let card = |key: &'static str, title: &str, subtitle: &str, inner: El| {
         col()
@@ -2389,6 +2434,14 @@ fn settings_panel(s: &AppState, th: &BoardTheme, kit: &Kit) -> El {
             );
 
             inner_col = inner_col.child(profile_card).child(connection_card);
+        }
+        SettingsTab::Updates => {
+            inner_col = inner_col.child(card(
+                "settings-updates-card",
+                "App updates",
+                concat!("Family Board ", env!("CARGO_PKG_VERSION")),
+                update_controls(s, th, kit),
+            ));
         }
         SettingsTab::Assistants => {
             let agents: Vec<&Person> = s.people.iter().filter(|p| p.agent.is_some()).collect();
@@ -2720,6 +2773,48 @@ mod reaction_ui_tests {
             root = root.child(modal_overlay(s, &theme, &kit));
         }
         root
+    }
+
+    #[test]
+    fn private_channel_uses_its_name_in_rendered_board_tasks_and_thread() {
+        const ROUTE: &str = "private/0123456789abcdef";
+        let mut state = AppState::new(true);
+        state.channels.insert(0, crate::models::Channel {
+            path: ROUTE.into(),
+            name: Some("test-project".into()),
+            is_private: Some(true),
+        });
+        state.active_channel = ROUTE.into();
+        state.selected_thread = Some("7".into());
+        state.threads.get_mut("7").unwrap().message.channel = ROUTE.into();
+
+        let mut runtime = Runtime::new(state, view, (1180.0, 740.0), Env::new(false, 1.0));
+        runtime.frame(0.0);
+        let elements = runtime.elements();
+        let text: Vec<&str> = elements.iter().flat_map(|e| [e.text.as_deref(), e.label.as_deref()]).flatten().collect();
+        assert!(text.contains(&"test-project"), "header/sidebar");
+        assert!(text.iter().filter(|s| **s == "#test-project").count() >= 2, "intro and thread");
+        assert!(text.contains(&"This is the very beginning of the #test-project channel."));
+        assert!(text.contains(&"Message #test-project"));
+        assert!(!text.iter().any(|s| s.contains(ROUTE)));
+        assert!(runtime.find(&format!("feed-content-{ROUTE}")).is_some(), "feed identity stays keyed by route");
+
+        fn task_view(s: &AppState, _: &mut Cx<AppState>) -> El {
+            tasks_panel(s, &BoardTheme::new(false), &Kit::neutral(false))
+        }
+        let mut state = AppState::new(true);
+        state.channels.insert(0, crate::models::Channel {
+            path: ROUTE.into(),
+            name: Some("test-project".into()),
+            is_private: Some(true),
+        });
+        state.task_channel_filter = Some(ROUTE.into());
+        let mut runtime = Runtime::new(state, task_view, (1180.0, 740.0), Env::new(false, 1.0));
+        runtime.frame(0.0);
+        let elements = runtime.elements();
+        assert!(elements.iter().any(|e| e.text.as_deref() == Some("No tasks in #test-project")));
+        assert!(elements.iter().any(|e| e.text.as_deref() == Some("#test-project")));
+        assert!(!elements.iter().filter_map(|e| e.text.as_ref()).any(|s| s.contains(ROUTE)));
     }
 
     #[test]

@@ -7,7 +7,14 @@ nonisolated struct Channel: Codable, Hashable, Sendable, Identifiable {
     let path: String
     var name: String? = nil
     var isPrivate: Bool? = nil
-    var displayName: String { name ?? path }
+    var displayName: String {
+        if let name, !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return name }
+        return Self.fallbackName(for: path)
+    }
+
+    static func fallbackName(for path: String) -> String {
+        path.hasPrefix("private/") ? "private channel" : path
+    }
     var id: String { path }
 
     enum CodingKeys: String, CodingKey {

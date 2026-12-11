@@ -68,6 +68,7 @@ import type { authClient } from "@/lib/auth-client";
 import { AppSidebar } from "./app-sidebar";
 import {
 	type Channel,
+	channelLabel,
 	clearBoardCache,
 	dayKey,
 	formatDay,
@@ -150,16 +151,16 @@ export default function Dashboard({
 	const channelInfo = channelQuery.data?.channels.find(
 		(item) => item.path === channel,
 	);
-	const channelName = channelInfo?.name ?? channel;
 	const channelLabels = useMemo(
 		() =>
 			Object.fromEntries(
 				(channelQuery.data?.channels ?? [])
-					.filter((c) => c.private)
-					.map((c) => [c.path, c.name ?? c.path]),
+					.filter((c) => c.name?.trim())
+					.map((c) => [c.path, c.name ?? ""]),
 			),
 		[channelQuery.data],
 	);
+	const channelName = channelLabel(channel, channelLabels);
 	const previouslyVisible = useRef(new Set<string>());
 	useEffect(() => {
 		if (!channelQuery.data) return;
@@ -323,7 +324,7 @@ export default function Dashboard({
 							? "Settings"
 							: view === "tasks"
 								? "Tasks"
-								: `Messages in ${channel}`
+								: `Messages in ${channelName}`
 					}
 					className={cn("flex-1", selected && "hidden md:flex")}
 				>
@@ -339,6 +340,7 @@ export default function Dashboard({
 										channel={taskChannel}
 										onChannelChange={setTaskChannel}
 										channels={channelPaths}
+										channelLabels={channelLabels}
 									/>
 								)}
 							</>
@@ -371,7 +373,7 @@ export default function Dashboard({
 											value={search}
 											onChange={(event) => setSearch(event.target.value)}
 											placeholder="Search"
-											aria-label={`Search #${channel}`}
+											aria-label={`Search #${channelName}`}
 										/>
 										{search && (
 											<InputGroupAddon align="inline-end">
@@ -418,6 +420,7 @@ export default function Dashboard({
 							loading={tasksQuery.loading}
 							error={tasksQuery.error}
 							channel={taskChannel}
+							channelLabels={channelLabels}
 							selected={selected}
 							onOpenTask={openThread}
 						/>
@@ -467,7 +470,11 @@ export default function Dashboard({
 								{detailQuery.data?.message.task ? "Task" : "Thread"}
 							</h2>
 							<span className="text-muted-foreground truncate text-sm">
-								#{detailQuery.data?.message.channel ?? channel}
+								#
+								{channelLabel(
+									detailQuery.data?.message.channel ?? channel,
+									channelLabels,
+								)}
 							</span>
 							{detailQuery.data && !detailQuery.data.message.task && (
 								<Button
