@@ -17,7 +17,7 @@ struct ThreadView: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 if let thread = detail.value {
-                    MessageRow(message: thread.message)
+                    MessageRow(message: thread.message, threadID: threadID)
 
                     if let task = thread.message.task {
                         TaskDetailCard(
@@ -42,7 +42,7 @@ struct ThreadView: View {
 
                     ForEach(Array(thread.replies.enumerated()), id: \.element.id) { index, reply in
                         let previous = index > 0 ? thread.replies[index - 1] : nil
-                        MessageRow(message: reply, compact: isContinuation(reply, after: previous))
+                        MessageRow(message: reply, compact: isContinuation(reply, after: previous), threadID: threadID)
                             .id(reply.id)
                     }
                 }

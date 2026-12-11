@@ -117,6 +117,44 @@ pub struct TaskInfo {
     pub reason: Option<String>,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Reaction {
+    pub kind: String,
+    pub mine: bool,
+    pub names: Vec<String>,
+}
+
+#[derive(Clone, Copy)]
+pub enum ReactionKind {
+    ThumbsUp,
+    Heart,
+}
+
+impl ReactionKind {
+    pub const ALL: [Self; 2] = [Self::ThumbsUp, Self::Heart];
+
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::ThumbsUp => "thumbs_up",
+            Self::Heart => "heart",
+        }
+    }
+
+    pub fn emoji(self) -> &'static str {
+        match self {
+            Self::ThumbsUp => "👍",
+            Self::Heart => "❤️",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::ThumbsUp => "thumbs up",
+            Self::Heart => "heart",
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Message {
@@ -134,6 +172,10 @@ pub struct Message {
     pub task: Option<TaskInfo>,
     pub created_at: String,
     pub reply_count: Option<usize>,
+    #[serde(default)]
+    pub deleted: bool,
+    #[serde(default)]
+    pub reactions: Vec<Reaction>,
 }
 
 impl Message {

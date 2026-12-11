@@ -5,7 +5,9 @@ struct MessageRow: View {
     let message: Message
     var compact = false
     var onOpenThread: (() -> Void)?
+    var threadID: String?
     @State private var error: String?
+    @State private var reactionBusy = false
     @State private var swipeOffset: CGFloat = 0
     @State private var swipeTriggered = false
 
@@ -84,6 +86,14 @@ struct MessageRow: View {
                 if let attachments = message.attachments, !attachments.isEmpty {
                     AttachmentsView(attachments: attachments)
                 }
+                if message.deleted != true {
+                    reactionBar
+                }
+                if let error {
+                    Text(error)
+                        .font(.footnote)
+                        .foregroundStyle(.red)
+                }
                 if let replies = message.replyCount, replies > 0, let onOpenThread {
                     Button(action: onOpenThread) {
                         Text(replies == 1 ? "1 reply" : "\(replies) replies")
@@ -112,6 +122,71 @@ struct MessageRow: View {
                 }
             }
             Button("Copy Text", systemImage: "doc.on.doc") { UIPasteboard.general.string = message.text }
+        }
+    }
+
+    private func reaction(_ kind: ReactionKind) -> MessageReaction? {
+        message.reactions?.first { $0.kind == kind.rawValue }
+    }
+
+    private var reactionBar: some View {
+        HStack(spacing: 5) {
+            ForEach(ReactionKind.allCases, id: \.self) { kind in
+                if let reaction = reaction(kind), !reaction.names.isEmpty {
+                    Button {
+                        toggleReaction(kind)
+                    } label: {
+                        Text("\(kind.emoji) \(reaction.names.count)")
+                            .font(.footnote)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 5)
+                            .background(
+                                reaction.mine ? Brand.primary.opacity(0.17) : Color.secondary.opacity(0.1),
+                                in: .capsule
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("\(kind.label): \(reaction.names.joined(separator: ", "))")
+                    .accessibilityHint(reaction.mine ? "Remove your reaction" : "Add your reaction")
+                }
+            }
+            Menu {
+                ForEach(ReactionKind.allCases, id: \.self) { kind in
+                    let summary = reaction(kind)
+                    Section {
+                        Button("\(kind.emoji) \(summary?.mine == true ? "Remove" : "Add") \(kind.label.lowercased())") {
+                            toggleReaction(kind)
+                        }
+                    } header: {
+                        if let names = summary?.names, !names.isEmpty {
+                            Text(names.joined(separator: ", "))
+                        }
+                    }
+                }
+            } label: {
+                Image(systemName: "face.smiling")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .frame(width: 34, height: 30)
+                    .contentShape(.rect)
+            }
+            .accessibilityLabel("Reactions")
+        }
+        .disabled(reactionBusy)
+    }
+
+    private func toggleReaction(_ kind: ReactionKind) {
+        guard !reactionBusy else { return }
+        let remove = reaction(kind)?.mine == true
+        reactionBusy = true
+        error = nil
+        Task {
+            defer { reactionBusy = false }
+            do {
+                try await store.react(kind, to: message, remove: remove, threadID: threadID)
+            } catch {
+                self.error = error.localizedDescription
+            }
         }
     }
 

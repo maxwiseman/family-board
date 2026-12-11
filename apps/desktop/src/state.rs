@@ -12,7 +12,7 @@ use crate::api::{
 };
 use crate::avatars::decode_image_bytes;
 use crate::models::{
-    Channel, LiveStatus, Message, Person, SessionUser, TaskAction, TaskBlock, TaskInfo, TaskState,
+    Channel, LiveStatus, Message, Person, Reaction, ReactionKind, SessionUser, TaskAction, TaskBlock, TaskInfo, TaskState,
     ThreadDetail, actor_label, settle_mentions,
 };
 
@@ -62,6 +62,10 @@ pub enum BgEvent {
         channel: String,
         thread_id: Option<String>,
         result: Result<(), String>,
+    },
+    ReactionMutated {
+        id: String,
+        result: Result<ThreadDetail, String>,
     },
     TaskMutated {
         channel: String,
@@ -124,6 +128,8 @@ pub struct AppState {
     pub people: Vec<Person>,
     pub live_status: LiveStatus,
     pub status_error: Option<String>,
+    pub reaction_pending: HashSet<String>,
+    pub reaction_errors: HashMap<String, String>,
 
     // Composers
     pub channel_composer: TextEdit,
@@ -194,6 +200,8 @@ impl AppState {
                 LiveStatus::Offline
             },
             status_error: None,
+            reaction_pending: HashSet::new(),
+            reaction_errors: HashMap::new(),
             channel_composer: TextEdit::new(""),
             thread_composer: TextEdit::new(""),
             sending: false,
@@ -301,6 +309,8 @@ impl AppState {
         self.client.token = None;
         self.user = None;
         self.auth = AuthPhase::SignedOut;
+        self.reaction_pending.clear();
+        self.reaction_errors.clear();
         self.selected_thread = None;
         self.view = MainView::Board;
         self.live_status = LiveStatus::Offline;
@@ -494,6 +504,68 @@ impl AppState {
         }
     }
 
+    pub fn set_reaction(&mut self, id: String, kind: ReactionKind, remove: bool) {
+        self.reaction_errors.remove(&id);
+        if self.mock {
+            let name = self
+                .user
+                .as_ref()
+                .map(|user| user.name.as_str())
+                .unwrap_or("You");
+            let update = |message: &mut Message| {
+                if message.id != id || message.deleted {
+                    return;
+                }
+                let existing = message
+                    .reactions
+                    .iter_mut()
+                    .find(|item| item.kind == kind.code());
+                match existing {
+                    Some(reaction) if remove && reaction.mine => {
+                        reaction.mine = false;
+                        if let Some(index) = reaction.names.iter().position(|actor| actor == name) {
+                            reaction.names.remove(index);
+                        }
+                    }
+                    Some(reaction) if !remove && !reaction.mine => {
+                        reaction.mine = true;
+                        reaction.names.push(name.into());
+                    }
+                    None if !remove => message.reactions.push(Reaction {
+                        kind: kind.code().into(),
+                        mine: true,
+                        names: vec![name.into()],
+                    }),
+                    _ => {}
+                }
+                message.reactions.retain(|item| !item.names.is_empty());
+            };
+            self.feeds.values_mut().flatten().for_each(update);
+            self.tasks.iter_mut().for_each(update);
+            for detail in self.threads.values_mut() {
+                update(&mut detail.message);
+                detail.replies.iter_mut().for_each(update);
+            }
+            return;
+        }
+
+        if !self.reaction_pending.insert(id.clone()) {
+            return;
+        }
+        let client = self.client.clone();
+        let tx = self.tx.clone();
+        let waker = self.waker.clone();
+        thread::spawn(move || {
+            // GET on a reply returns its containing thread, with authoritative counts and names.
+            let result = client.react(&id, kind, remove).and_then(|()| {
+                client
+                    .thread(&id)
+                    .map_err(|_| "Reaction saved. Reload to see the update.".into())
+            });
+            Self::emit_from_bg(&tx, &waker, BgEvent::ReactionMutated { id, result });
+        });
+    }
+
     pub fn send_channel_message(&mut self) {
         let raw = self.channel_composer.text.trim().to_string();
         if raw.is_empty() || self.sending {
@@ -520,6 +592,8 @@ impl AppState {
                 text: raw,
                 mentions: None,
                 attachments: None,
+                deleted: false,
+                reactions: vec![],
                 task: None,
                 created_at: "2026-12-11T12:45:00Z".into(),
                 reply_count: None,
@@ -582,6 +656,8 @@ impl AppState {
                 text: raw,
                 mentions: None,
                 attachments: None,
+                deleted: false,
+                reactions: vec![],
                 task: None,
                 created_at: "2026-12-11T12:46:00Z".into(),
                 reply_count: None,
@@ -766,6 +842,8 @@ impl AppState {
                         text: value,
                         mentions: None,
                         attachments: None,
+                        deleted: false,
+                        reactions: vec![],
                         task: Some(TaskInfo {
                             state: TaskState::Ready,
                             owner: None,
@@ -1144,6 +1222,45 @@ impl AppState {
                         Err(err) => self.send_error = Some(err),
                     }
                 }
+                BgEvent::ReactionMutated { id, result } => {
+                    if !self.reaction_pending.remove(&id) {
+                        continue;
+                    }
+                    match result {
+                        Ok(detail) => {
+                            let root = &detail.message;
+                            let updated = std::iter::once(root)
+                                .chain(&detail.replies)
+                                .find(|message| message.id == id);
+                            let Some(updated) = updated else {
+                                self.reaction_errors.insert(
+                                    id,
+                                    "Reaction saved. Reload to see the update.".into(),
+                                );
+                                continue;
+                            };
+                            // Patch the touched message only: a concurrent live refresh may
+                            // already have newer replies or reaction counts on other messages.
+                            let patch = |message: &mut Message| {
+                                if message.id == updated.id {
+                                    message.reactions.clone_from(&updated.reactions);
+                                    message.deleted = updated.deleted;
+                                }
+                            };
+                            if let Some(feed) = self.feeds.get_mut(&root.channel) {
+                                feed.iter_mut().for_each(patch);
+                            }
+                            self.tasks.iter_mut().for_each(patch);
+                            if let Some(cached) = self.threads.get_mut(&root.id) {
+                                patch(&mut cached.message);
+                                cached.replies.iter_mut().for_each(patch);
+                            }
+                        }
+                        Err(err) => {
+                            self.reaction_errors.insert(id, err);
+                        }
+                    }
+                }
                 BgEvent::TaskMutated {
                     channel,
                     thread_id,
@@ -1191,5 +1308,50 @@ impl AppState {
             }
         }
         changed
+    }
+}
+
+#[cfg(test)]
+mod reaction_tests {
+    use super::*;
+
+    #[test]
+    fn mock_root_and_reply_reactions_toggle_without_duplicates() {
+        let mut state = AppState::new(true);
+        state.set_reaction("7".into(), ReactionKind::ThumbsUp, false);
+        state.set_reaction("7".into(), ReactionKind::ThumbsUp, false);
+        let detail = &state.threads["7"];
+        assert_eq!(detail.message.reactions[0].kind, "thumbs_up");
+        assert!(detail.message.reactions[0].mine);
+        assert_eq!(detail.message.reactions[0].names.len(), 1);
+        assert_eq!(
+            state.feeds["general"].iter().find(|message| message.id == "7")
+                .unwrap().reactions,
+            detail.message.reactions,
+        );
+        state.set_reaction("r1".into(), ReactionKind::Heart, false);
+        assert_eq!(state.threads["7"].replies[0].reactions[0].kind, "heart");
+        state.set_reaction("r1".into(), ReactionKind::Heart, true);
+        assert!(state.threads["7"].replies[0].reactions.is_empty());
+        state.set_reaction("7".into(), ReactionKind::ThumbsUp, true);
+        assert!(state.threads["7"].message.reactions.is_empty());
+    }
+
+    #[test]
+    fn decodes_old_and_new_message_responses() {
+        let mut payload = serde_json::json!({
+            "id": "1", "channel": "general", "author": "Test member",
+            "text": "A test message", "createdAt": "2026-12-11T12:00:00Z"
+        });
+        let old = serde_json::from_value::<Message>(payload.clone()).unwrap();
+        assert!(!old.deleted);
+        assert!(old.reactions.is_empty());
+        payload["reactions"] = serde_json::json!([
+            {"kind": "heart", "mine": false, "names": ["Another test member"]}
+        ]);
+        let new = serde_json::from_value::<Message>(payload).unwrap();
+        assert_eq!(new.reactions[0].kind, "heart");
+        assert_eq!(new.reactions[0].names, ["Another test member"]);
+        assert!(!new.reactions[0].mine);
     }
 }

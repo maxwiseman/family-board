@@ -2,6 +2,28 @@ import Foundation
 
 /// Sample data for previews, screenshots, and running without a server (`-mockData`).
 nonisolated struct MockBoardService: BoardService {
+    private let reactions = MockReactions()
+
+    private actor MockReactions {
+        private var kindsByMessage: [String: Set<ReactionKind>] = [:]
+
+        func set(_ kind: ReactionKind, for id: String, remove: Bool) {
+            if remove { kindsByMessage[id]?.remove(kind) }
+            else { kindsByMessage[id, default: []].insert(kind) }
+        }
+
+        func decorate(_ message: Message) -> Message {
+            var result = message
+            let chosen = kindsByMessage[message.id] ?? []
+            result.reactions = ReactionKind.allCases.filter(chosen.contains).map {
+                MessageReaction(kind: $0.rawValue, mine: true, names: [MockBoardService.me.name])
+            }
+            return result
+        }
+
+        func decorate(_ messages: [Message]) -> [Message] { messages.map(decorate) }
+    }
+
     static let me = SessionUser(id: "u1", name: "Max Wiseman", email: "max@example.com", image: nil)
 
     private static func ago(_ minutes: Double) -> String {
@@ -47,19 +69,23 @@ nonisolated struct MockBoardService: BoardService {
     func currentUser() async throws -> SessionUser { Self.me }
     func signOut() async {}
     func channels() async throws -> [Channel] { ["general", "weekend-plans", "school"].map(Channel.init(path:)) }
-    func threads(channel: String) async throws -> [Message] { channel == "general" ? Self.messages : [] }
+    func threads(channel: String) async throws -> [Message] { channel == "general" ? await reactions.decorate(Self.messages) : [] }
 
     func thread(id: String) async throws -> ThreadDetail {
         let root = Self.messages.first { $0.id == id } ?? Self.messages[0]
-        return ThreadDetail(message: root, replies: [
+        return await ThreadDetail(message: reactions.decorate(root), replies: reactions.decorate([
             Self.personPost("r1", "Dad", "I'll take it.", 60 * 25 + 30),
             Self.agentPost("r2", "claude", "Sent Dad the list: tortillas, ground beef, cheese, lettuce, salsa, limes.", 60 * 25 + 29),
             Self.personPost("r3", "Mom", "Thank you both!", 60 * 25),
-        ])
+        ]))
     }
 
     func post(channel: String, text: String, attachments: [String]) async throws -> String { UUID().uuidString }
     func reply(to id: String, text: String, attachments: [String]) async throws -> String { UUID().uuidString }
+
+    func react(to id: String, emoji: ReactionKind, remove: Bool) async throws {
+        await reactions.set(emoji, for: id, remove: remove)
+    }
 
     func tasks() async throws -> [Message] {
         let mom = TaskActor(id: "family:member:u2", name: "Mom", agent: nil, owner: nil, displayName: nil)

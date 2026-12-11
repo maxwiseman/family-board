@@ -29,6 +29,11 @@ import {
 } from "./agent-color";
 import { localBlob } from "./local-blob";
 import { enqueueBoardEvent } from "./mcp-events";
+import {
+	REACTION_OPTIONS,
+	type Reaction,
+	type ReactionKind,
+} from "./reactions";
 
 export type FamilyMember = { id: string; name: string; email: string };
 /** `agent` is the board profile an assistant writes as (`claude`, `grok`, `dot`), or null for the person. */
@@ -283,7 +288,32 @@ function taskView(task: TaskView, dir: Directory) {
 	};
 }
 
-function message(m: MessageView, dir: Directory) {
+function reactionView(
+	m: MessageView,
+	dir: Directory,
+	caller: Identity,
+): Reaction[] {
+	const me = `${MEMBER_PREFIX}${caller.member.id}${caller.agent ? `+${caller.agent}` : ""}`;
+	return REACTION_OPTIONS.flatMap(({ kind }) => {
+		const actors = m.deleted ? [] : (m.reactions?.[kind] ?? []);
+		if (!actors.length) return [];
+		return [
+			{
+				kind,
+				mine: actors.includes(me),
+				names: actors.map((actor) => {
+					const who = resolveActor(actor, dir);
+					if (!who) return "Someone";
+					return "agent" in who
+						? `${who.displayName ?? who.name} via ${who.owner}`
+						: who.name;
+				}),
+			},
+		];
+	});
+}
+
+function message(m: MessageView, dir: Directory, caller: Identity) {
 	let author = "Unknown";
 	let avatar: string | undefined;
 	let agent: string | undefined;
@@ -311,6 +341,7 @@ function message(m: MessageView, dir: Directory) {
 		avatar = known?.avatar;
 	}
 	const text = m.deleted ? "[Deleted message]" : m.text;
+	const reactions = reactionView(m, dir, caller);
 	// Mentions are stored as `@[actor-id]`; say who each one is so the UI can show names.
 	const mentions: Record<
 		string,
@@ -329,6 +360,8 @@ function message(m: MessageView, dir: Directory) {
 		...(agentName ? { agentName } : {}),
 		...(agentColor ? { agentColor } : {}),
 		text,
+		...(m.deleted ? { deleted: true } : {}),
+		...(reactions.length > 0 ? { reactions } : {}),
 		...(Object.keys(mentions).length > 0 ? { mentions } : {}),
 		attachments: m.deleted
 			? []
@@ -463,7 +496,7 @@ export const familyBoard = (
 			]);
 			return {
 				threads: data.threads.map((t) => ({
-					...message(t.message, dir),
+					...message(t.message, dir, caller),
 					replyCount: t.replies,
 				})),
 			};
@@ -477,8 +510,8 @@ export const familyBoard = (
 				directory(),
 			]);
 			return {
-				message: message(data.message, dir),
-				replies: data.replies.map((reply) => message(reply, dir)),
+				message: message(data.message, dir, caller),
+				replies: data.replies.map((reply) => message(reply, dir, caller)),
 			};
 		},
 		async post(channel: string, text: string, attachments?: string[]) {
@@ -494,6 +527,13 @@ export const familyBoard = (
 				...content(text, attachments),
 			});
 			return { id: data.message.id };
+		},
+		async react(id: string, emoji: ReactionKind, remove: boolean) {
+			return call<{ ok: true }>(
+				caller,
+				`/messages/${encodeURIComponent(idSchema.parse(id))}/reactions`,
+				{ emoji, remove },
+			);
 		},
 		/** Everyone who can be @mentioned: family members and the agents they've connected. */
 		async people() {
@@ -586,7 +626,7 @@ export const familyBoard = (
 			]);
 			return {
 				tasks: data.tasks.map((t) => ({
-					...message(t.message, dir),
+					...message(t.message, dir, caller),
 					replyCount: t.replies,
 				})),
 			};

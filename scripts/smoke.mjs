@@ -56,8 +56,20 @@ assert.ok(post.id);
 const thread = await call("/api/family/threads/" + post.id);
 assert.equal(thread.message.text, "Smoke test only");
 assert.ok(thread.message.author.includes("Smoke"));
-await call("/api/family/threads/" + post.id, { text: "Reply test" });
+const reply = await call("/api/family/threads/" + post.id, { text: "Reply test" });
 assert.equal((await call("/api/family/threads/" + post.id)).replies.length, 1);
+const reactionPath = (id) => "/api/family/threads/" + id + "/reactions";
+for (const [id, emoji] of [[post.id, "thumbs_up"], [reply.id, "heart"]]) {
+  await call(reactionPath(id), { emoji });
+  await call(reactionPath(id), { emoji });
+  const updated = await call("/api/family/threads/" + post.id);
+  const message = [updated.message, ...updated.replies].find((message) => message.id === id);
+  assert.deepEqual(message.reactions, [{ kind: emoji, mine: true, names: ["Smoke Test"] }]);
+  await call(reactionPath(id), { emoji, remove: true });
+  const removed = await call("/api/family/threads/" + post.id);
+  assert.equal([removed.message, ...removed.replies].find((message) => message.id === id).reactions, undefined);
+}
+console.log("PASS: add, deduplicate, display, and remove reactions on posts and replies.");
 const channels = await call("/api/family/channels");
 assert.ok(channels.channels.some((c) => c.path === channel));
 assert.equal((await call("/api/family/threads?channel=" + channel)).threads[0].replyCount, 1);

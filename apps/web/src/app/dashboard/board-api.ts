@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import type { Reaction } from "@/lib/reactions";
 
 export type Message = {
 	id: string;
@@ -23,6 +24,8 @@ export type Message = {
 		{ name: string; agent?: true; owner?: string; displayName?: string }
 	>;
 	attachments?: MessageAttachment[];
+	deleted?: boolean;
+	reactions?: Reaction[];
 	/** Set on a thread root that's a task. */
 	task?: TaskInfo;
 	createdAt: string;

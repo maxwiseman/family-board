@@ -24,6 +24,7 @@ protocol BoardService: Sendable {
     func post(channel: String, text: String, attachments: [String]) async throws -> String
     func reply(to id: String, text: String, attachments: [String]) async throws -> String
     func tasks() async throws -> [Message]
+    func react(to id: String, emoji: ReactionKind, remove: Bool) async throws
     func createTask(channel: String, text: String) async throws -> String
     func makeTask(threadID: String) async throws -> String
     func taskAction(_ action: TaskAction, id: String, reason: String?) async throws
@@ -134,6 +135,18 @@ nonisolated struct LiveBoardService: BoardService {
 
     func reply(to id: String, text: String, attachments: [String]) async throws -> String {
         try await post("/api/family/threads/\(Self.encode(id))", PostBody(channel: nil, text: text, attachments: attachments), as: CreatedResponse.self).id
+    }
+
+    private struct ReactionBody: Encodable {
+        let emoji: ReactionKind
+        let remove: Bool
+    }
+
+    func react(to id: String, emoji: ReactionKind, remove: Bool) async throws {
+        _ = try await send(try request(
+            "/api/family/threads/\(Self.encode(id))/reactions", method: "POST",
+            json: ReactionBody(emoji: emoji, remove: remove)
+        ))
     }
 
     func tasks() async throws -> [Message] {

@@ -29,6 +29,7 @@ import {
 	logoPadding,
 } from "./board-api";
 import { MessageMarkdown } from "./message-markdown";
+import { MessageReactions } from "./message-reactions";
 import { TaskBadge } from "./tasks";
 
 function SenderAvatar({ message }: { message: BoardMessage }) {
@@ -164,6 +165,7 @@ export function MessageRow({
 					<MessageMarkdown text={message.text} mentions={message.mentions} />
 				)}
 				<MessageAttachments attachments={message.attachments ?? []} />
+				{!message.deleted && <MessageReactions message={message} />}
 				{onOpenThread && replies > 0 && (
 					<div className="pt-1">
 						<Button variant="secondary" size="xs" onClick={onOpenThread}>

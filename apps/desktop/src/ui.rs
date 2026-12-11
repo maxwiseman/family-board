@@ -11,7 +11,7 @@ struct ChannelDrag(String);
 
 use crate::avatars::agent_logo_pixels;
 use crate::models::{
-    LiveStatus, Message, Person, TASK_COLUMNS, TaskAction, TaskState, actor_label, agent_label,
+    LiveStatus, Message, Person, ReactionKind, TASK_COLUMNS, TaskAction, TaskState, actor_label, agent_label,
     expand_mentions, initials,
 };
 use crate::state::{ActiveModal, AppState, AuthPhase, MainView, SettingsTab};
@@ -747,7 +747,7 @@ fn board_panel(s: &AppState, th: &BoardTheme, kit: &Kit) -> El {
         });
         let active = s.selected_thread.as_deref() == Some(msg.id.as_str());
         let hovered = s.hovered_message.as_deref() == Some(msg.id.as_str());
-        feed_col = feed_col.child(message_row(msg, compact, active, hovered, true, &s.remote_avatars, th, kit));
+        feed_col = feed_col.child(message_row(msg, compact, active, hovered, true, s, th, kit));
         prev_msg = Some(msg);
     }
 
@@ -901,13 +901,56 @@ fn task_badge(state: TaskState, th: &BoardTheme) -> El {
         .child(text(state.label()).font(TextStyle::new(11.0, 500.0)).color(fg))
 }
 
+fn message_reactions(msg: &Message, s: &AppState, th: &BoardTheme, kit: &Kit) -> El {
+    let pending = s.reaction_pending.contains(&msg.id);
+    let mut buttons = row().key(format!("reactions-{}", msg.id)).gap(5.0).center_y();
+    for kind in ReactionKind::ALL {
+        let reaction = msg.reactions.iter().find(|item| item.kind == kind.code());
+        let mine = reaction.is_some_and(|item| item.mine);
+        let caption = match reaction {
+            Some(item) if !item.names.is_empty() => format!("{} {}", kind.emoji(), item.names.len()),
+            _ => kind.emoji().into(),
+        };
+        let action = format!("{} {}", if mine { "Remove" } else { "Add" }, kind.label());
+        let help = match reaction {
+            Some(item) if !item.names.is_empty() => format!("{action} · {}", item.names.join(", ")),
+            _ => action.clone(),
+        };
+        let mut button = el()
+            .key(format!("reaction-{}-{}", msg.id, kind.code()))
+            .px(7.0)
+            .h(25.0)
+            .radius(9.0)
+            .center()
+            .fill(if mine { th.muted_soft } else { Color::TRANSPARENT })
+            .border(1.0, if mine { th.primary_bright } else { th.border })
+            .label(help.clone())
+            .help(help)
+            .child(text(caption).font(kit.ty.small_medium).color(th.foreground));
+        if !pending {
+            let id = msg.id.clone();
+            button = button.hover(th.hover).cursor(Cursor::Pointer)
+                .on_press(move |s: &mut AppState, tx: &mut Tx| {
+                    tx.instant();
+                    s.set_reaction(id.clone(), kind, mine);
+                });
+        }
+        buttons = buttons.child(button);
+    }
+    let mut reactions = col().gap(3.0).child(buttons);
+    if let Some(error) = s.reaction_errors.get(&msg.id) {
+        reactions = reactions.child(text(error).font(kit.ty.small).color(th.muted_fg));
+    }
+    reactions
+}
+
 fn message_row(
     msg: &Message,
     compact: bool,
     active: bool,
     hovered: bool,
     allow_open_thread: bool,
-    remote: &HashMap<String, Pixels>,
+    s: &AppState,
     th: &BoardTheme,
     kit: &Kit,
 ) -> El {
@@ -956,6 +999,10 @@ fn message_row(
         );
     }
 
+    if !msg.deleted {
+        content = content.child(message_reactions(msg, s, th, kit));
+    }
+
     if allow_open_thread {
         if let Some(replies) = msg.reply_count {
             if replies > 0 {
@@ -988,7 +1035,7 @@ fn message_row(
     } else {
         el().key(format!("msg-avatar-{}", msg.id))
             .pt(2.0)
-            .child(sender_avatar(msg, 34.0, remote, th))
+            .child(sender_avatar(msg, 34.0, &s.remote_avatars, th))
     };
 
     let base_row = row()
@@ -1840,7 +1887,7 @@ fn thread_panel(s: &AppState, thread_id: &str, th: &BoardTheme, kit: &Kit) -> El
         .gap(6.0);
 
     if let Some(d) = detail {
-        body_content = body_content.child(message_row(&d.message, false, false, false, false, &s.remote_avatars, th, kit));
+        body_content = body_content.child(message_row(&d.message, false, false, false, false, s, th, kit));
 
         if let Some(task) = &d.message.task {
             body_content = body_content.child(task_detail_card(&d.message, task.state, th, kit));
@@ -1866,7 +1913,7 @@ fn thread_panel(s: &AppState, thread_id: &str, th: &BoardTheme, kit: &Kit) -> El
         let mut prev: Option<&Message> = None;
         for reply in &d.replies {
             let compact = prev.is_some_and(|p| p.author == reply.author);
-            body_content = body_content.child(message_row(reply, compact, false, false, false, &s.remote_avatars, th, kit));
+            body_content = body_content.child(message_row(reply, compact, false, false, false, s, th, kit));
             prev = Some(reply);
         }
     } else {

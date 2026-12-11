@@ -66,6 +66,21 @@ nonisolated struct TaskInfo: Codable, Hashable, Sendable {
     let reason: String?
 }
 
+nonisolated enum ReactionKind: String, CaseIterable, Codable, Sendable {
+    case thumbsUp = "thumbs_up"
+    case heart
+
+    var emoji: String { self == .thumbsUp ? "👍" : "❤️" }
+    var label: String { self == .thumbsUp ? "Thumbs up" : "Heart" }
+}
+
+nonisolated struct MessageReaction: Codable, Hashable, Sendable {
+    // Use a string so a newer server's extra reaction kind can't break message decoding.
+    let kind: String
+    let mine: Bool
+    let names: [String]
+}
+
 nonisolated struct Message: Codable, Hashable, Sendable, Identifiable {
     let id: String
     let channel: String
@@ -82,6 +97,8 @@ nonisolated struct Message: Codable, Hashable, Sendable, Identifiable {
     let task: TaskInfo?
     let createdAt: String
     let replyCount: Int?
+    var reactions: [MessageReaction]? = nil
+    var deleted: Bool? = nil
 
     var date: Date { ISO8601.parse(createdAt) ?? .distantPast }
     var isAgent: Bool { agent != nil }

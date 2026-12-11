@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::models::{
-    AgentColor, Channel, Mention, Message, Person, SessionUser, TaskAction, TaskActor, TaskBlock,
+    AgentColor, Channel, Mention, Message, Person, ReactionKind, SessionUser, TaskAction, TaskActor, TaskBlock,
     TaskClaim, TaskInfo, TaskState, ThreadDetail,
 };
 
@@ -240,6 +240,31 @@ impl BoardClient {
         Ok(env.id)
     }
 
+    pub fn react(&self, id: &str, kind: ReactionKind, remove: bool) -> Result<(), String> {
+        #[derive(Deserialize)]
+        struct ReactionResponse {
+            ok: bool,
+        }
+        // Family Board message IDs are numeric. Reject path separators instead of interpolating
+        // untrusted server input into a relative URL.
+        if id.is_empty() || !id.bytes().all(|b| b.is_ascii_digit()) {
+            return Err("Invalid message ID.".into());
+        }
+        let response: ReactionResponse = self
+            .apply_auth(
+                self.agent()
+                    .post(&self.url(&format!("/api/family/threads/{id}/reactions"))),
+            )
+            .send_json(json!({ "emoji": kind.code(), "remove": remove }))
+            .map_err(Self::map_err)?
+            .into_json()
+            .map_err(|e| format!("Decode error: {e}"))?;
+        if !response.ok {
+            return Err("The board did not save the reaction.".into());
+        }
+        Ok(())
+    }
+
     pub fn tasks(&self) -> Result<Vec<Message>, String> {
         let resp = self
             .apply_auth(self.agent().get(&self.url("/api/family/tasks")))
@@ -415,6 +440,8 @@ pub fn mock_bundle() -> MockBundle {
         text: text.into(),
         mentions,
         attachments: None,
+        deleted: false,
+        reactions: vec![],
         task,
         created_at: created_at.into(),
         reply_count: if replies > 0 { Some(replies) } else { None },
@@ -439,6 +466,8 @@ pub fn mock_bundle() -> MockBundle {
         text: text.into(),
         mentions: None,
         attachments: None,
+        deleted: false,
+        reactions: vec![],
         task,
         created_at: created_at.into(),
         reply_count: None,
@@ -734,5 +763,56 @@ pub fn mock_bundle() -> MockBundle {
         threads,
         tasks,
         people,
+    }
+}
+
+#[cfg(test)]
+mod reaction_tests {
+    use super::*;
+    use std::io::Write;
+    use std::net::TcpListener;
+
+    #[test]
+    fn posts_reaction_to_message_with_bearer_session() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut connection, _) = listener.accept().unwrap();
+            connection.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            let mut reader = BufReader::new(&mut connection);
+            let mut start_line = String::new();
+            reader.read_line(&mut start_line).unwrap();
+            assert_eq!(start_line.trim(), "POST /api/family/threads/42/reactions HTTP/1.1");
+            let mut content_length = None;
+            let mut authorized = false;
+            loop {
+                let mut line = String::new();
+                assert_ne!(reader.read_line(&mut line).unwrap(), 0);
+                if line == "\r\n" {
+                    break;
+                }
+                if let Some((name, value)) = line.trim().split_once(':') {
+                    if name.eq_ignore_ascii_case("content-length") {
+                        content_length = Some(value.trim().parse::<usize>().unwrap());
+                    }
+                    if name.eq_ignore_ascii_case("authorization") {
+                        authorized = value.trim() == "Bearer synthetic-test-session";
+                    }
+                }
+            }
+            assert!(authorized);
+            let mut body = vec![0; content_length.unwrap()];
+            reader.read_exact(&mut body).unwrap();
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
+                json!({ "emoji": "heart", "remove": true }),
+            );
+            connection
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 11\r\nConnection: close\r\n\r\n{\"ok\":true}")
+                .unwrap();
+        });
+        let client = BoardClient::new(format!("http://{address}"), Some("synthetic-test-session".into()));
+        client.react("42", ReactionKind::Heart, true).unwrap();
+        server.join().unwrap();
     }
 }
