@@ -60,7 +60,7 @@ import {
 	SearchX,
 	X,
 } from "lucide-react";
-import { type FormEvent, useMemo, useState } from "react";
+import { type FormEvent, useEffect, useMemo, useState } from "react";
 
 import type { authClient } from "@/lib/auth-client";
 
@@ -84,6 +84,7 @@ import { makeTask, TaskDetails } from "./tasks";
 import { TasksToolbar, TasksView } from "./tasks-view";
 
 const GROUP_WINDOW_MS = 5 * 60 * 1000;
+const CHANNEL_ORDER_KEY = "family-board:channel-order";
 
 export default function Dashboard({
 	session,
@@ -103,6 +104,21 @@ export default function Dashboard({
 		message: string;
 	}>();
 	const [channelDialogOpen, setChannelDialogOpen] = useState(false);
+	const [channelOrder, setChannelOrder] = useState<string[]>([]);
+
+	useEffect(() => {
+		try {
+			const raw = window.localStorage.getItem(CHANNEL_ORDER_KEY);
+			if (raw) {
+				const parsed = JSON.parse(raw);
+				if (Array.isArray(parsed)) {
+					setChannelOrder(parsed.filter((v): v is string => typeof v === "string"));
+				}
+			}
+		} catch {
+			// Ignore storage errors (private browsing, etc.)
+		}
+	}, []);
 
 	const channelQuery = useBoardQuery<{ channels: Channel[] }>(
 		"/api/family/channels",
@@ -126,17 +142,39 @@ export default function Dashboard({
 		revision,
 	);
 
-	const channelPaths = useMemo(
-		() =>
-			Array.from(
-				new Set([
-					"general",
-					...(channelQuery.data?.channels ?? []).map((item) => item.path),
-					channel,
-				]),
-			),
-		[channelQuery.data, channel],
-	);
+	const channelPaths = useMemo(() => {
+		const paths = Array.from(
+			new Set([
+				"general",
+				...(channelQuery.data?.channels ?? []).map((item) => item.path),
+				channel,
+			]),
+		);
+		if (channelOrder.length === 0) return paths;
+		const rank = new Map(channelOrder.map((p, i) => [p, i]));
+		return [...paths].sort(
+			(a, b) =>
+				(rank.get(a) ?? Number.MAX_SAFE_INTEGER) -
+				(rank.get(b) ?? Number.MAX_SAFE_INTEGER),
+		);
+	}, [channelQuery.data, channel, channelOrder]);
+
+	function reorderChannel(from: string, to: string) {
+		if (from === to) return;
+		const list = [...channelPaths];
+		const fromIndex = list.indexOf(from);
+		const toIndex = list.indexOf(to);
+		if (fromIndex === -1 || toIndex === -1) return;
+		const [moved] = list.splice(fromIndex, 1);
+		if (!moved) return;
+		list.splice(toIndex, 0, moved);
+		setChannelOrder(list);
+		try {
+			window.localStorage.setItem(CHANNEL_ORDER_KEY, JSON.stringify(list));
+		} catch {
+			// Ignore storage errors
+		}
+	}
 
 	const messages = useMemo(() => {
 		const needle = search.trim().toLocaleLowerCase();
@@ -220,6 +258,7 @@ export default function Dashboard({
 					image: session.user.image,
 				}}
 				onSelectChannel={selectChannel}
+				onReorderChannel={reorderChannel}
 				onNewChannel={() => setChannelDialogOpen(true)}
 				live={liveStatus}
 				openTasks={

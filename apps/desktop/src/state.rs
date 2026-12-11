@@ -1,15 +1,16 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use rune::TextEdit;
+use rune::{Pixels, TextEdit};
 use rune::edit::SecretInput;
 
 use crate::api::{
     BoardClient, SavedSession, load_saved_session, mock_bundle, save_session,
 };
+use crate::avatars::decode_image_bytes;
 use crate::models::{
     Channel, LiveStatus, Message, Person, SessionUser, TaskAction, TaskBlock, TaskInfo, TaskState,
     ThreadDetail, actor_label, settle_mentions,
@@ -73,6 +74,10 @@ pub enum BgEvent {
         root: Option<String>,
         channels_changed: bool,
     },
+    AvatarLoaded {
+        url: String,
+        pixels: Option<Pixels>,
+    },
 }
 
 pub struct AppState {
@@ -103,6 +108,13 @@ pub struct AppState {
     pub hovered_message: Option<String>,
     pub mention_highlight: usize,
     pub mention_dismissed_at: Option<usize>,
+
+    // Channel drag-to-reorder & remote avatars
+    pub channel_order: Vec<String>,
+    pub dragging_channel: Option<String>,
+    pub drop_hover_channel: Option<String>,
+    pub remote_avatars: HashMap<String, Pixels>,
+    pub avatar_inflight: HashSet<String>,
 
     // Board data
     pub channels: Vec<Channel>,
@@ -164,6 +176,11 @@ impl AppState {
             hovered_message: None,
             mention_highlight: 0,
             mention_dismissed_at: None,
+            channel_order: saved.channel_order,
+            dragging_channel: None,
+            drop_hover_channel: None,
+            remote_avatars: HashMap::new(),
+            avatar_inflight: HashSet::new(),
             channels: vec![Channel {
                 path: "general".into(),
             }],
@@ -256,6 +273,7 @@ impl AppState {
         save_session(&SavedSession {
             base_url: self.client.base_url.clone(),
             token: None,
+            channel_order: self.channel_order.clone(),
         });
         let client = self.client.clone();
         let tx = self.tx.clone();
@@ -276,6 +294,7 @@ impl AppState {
             save_session(&SavedSession {
                 base_url: self.client.base_url.clone(),
                 token: None,
+                channel_order: self.channel_order.clone(),
             });
         }
         self.mock = false;
@@ -801,6 +820,75 @@ impl AppState {
             .count()
     }
 
+    pub fn ensure_avatar(&mut self, url: &str) {
+        if self.mock || url.is_empty() || self.remote_avatars.contains_key(url) || self.avatar_inflight.contains(url) {
+            return;
+        }
+        self.avatar_inflight.insert(url.to_string());
+        let client = self.client.clone();
+        let tx = self.tx.clone();
+        let waker = self.waker.clone();
+        let target = url.to_string();
+        thread::spawn(move || {
+            let pixels = client
+                .fetch_bytes(&target)
+                .ok()
+                .and_then(|bytes| decode_image_bytes(&bytes));
+            Self::emit_from_bg(
+                &tx,
+                &waker,
+                BgEvent::AvatarLoaded {
+                    url: target,
+                    pixels,
+                },
+            );
+        });
+    }
+
+    pub fn prefetch_avatars_for_messages(&mut self, msgs: &[Message]) {
+        let urls: Vec<String> = msgs.iter().filter_map(|m| m.avatar.clone()).collect();
+        for url in urls {
+            self.ensure_avatar(&url);
+        }
+    }
+
+    pub fn apply_channel_order(&mut self) {
+        if self.channel_order.is_empty() {
+            return;
+        }
+        let order = &self.channel_order;
+        self.channels.sort_by_key(|c| {
+            order
+                .iter()
+                .position(|p| p == &c.path)
+                .unwrap_or(usize::MAX)
+        });
+    }
+
+    pub fn reorder_channel(&mut self, from_path: &str, to_path: &str) {
+        self.dragging_channel = None;
+        self.drop_hover_channel = None;
+        if from_path == to_path {
+            return;
+        }
+        let Some(from_idx) = self.channels.iter().position(|c| c.path == from_path) else {
+            return;
+        };
+        let Some(to_idx) = self.channels.iter().position(|c| c.path == to_path) else {
+            return;
+        };
+        let moved = self.channels.remove(from_idx);
+        self.channels.insert(to_idx, moved);
+        self.channel_order = self.channels.iter().map(|c| c.path.clone()).collect();
+        if !self.mock {
+            save_session(&SavedSession {
+                base_url: self.client.base_url.clone(),
+                token: self.client.token.clone(),
+                channel_order: self.channel_order.clone(),
+            });
+        }
+    }
+
     /// Returns `(start_byte_of_at, query)` for the active `@query` at the end of `text`, if any.
     pub fn mention_query(text: &str) -> Option<(usize, &str)> {
         let bytes = text.as_bytes();
@@ -954,8 +1042,12 @@ impl AppState {
             changed = true;
             match ev {
                 BgEvent::Restored(Ok(user)) => {
+                    let img = user.image.clone();
                     self.auth = AuthPhase::SignedIn(user.id.clone());
                     self.user = Some(user);
+                    if let Some(url) = img {
+                        self.ensure_avatar(&url);
+                    }
                     self.refresh_all();
                     self.start_live_stream();
                 }
@@ -971,9 +1063,14 @@ impl AppState {
                     save_session(&SavedSession {
                         base_url: self.client.base_url.clone(),
                         token: Some(token),
+                        channel_order: self.channel_order.clone(),
                     });
+                    let img = user.image.clone();
                     self.auth = AuthPhase::SignedIn(user.id.clone());
                     self.user = Some(user);
+                    if let Some(url) = img {
+                        self.ensure_avatar(&url);
+                    }
                     self.refresh_all();
                     self.start_live_stream();
                 }
@@ -991,6 +1088,7 @@ impl AppState {
                         );
                     }
                     self.channels = list;
+                    self.apply_channel_order();
                     self.status_error = None;
                 }
                 BgEvent::Channels(Err(err)) => {
@@ -999,6 +1097,7 @@ impl AppState {
                 BgEvent::Feed { channel, result } => match result {
                     Ok(mut msgs) => {
                         msgs.sort_by(|a, b| a.created_at.cmp(&b.created_at));
+                        self.prefetch_avatars_for_messages(&msgs);
                         self.feeds.insert(channel, msgs);
                         self.status_error = None;
                     }
@@ -1006,18 +1105,27 @@ impl AppState {
                 },
                 BgEvent::Thread { id, result } => match result {
                     Ok(detail) => {
+                        if let Some(url) = detail.message.avatar.clone() {
+                            self.ensure_avatar(&url);
+                        }
+                        self.prefetch_avatars_for_messages(&detail.replies);
                         self.threads.insert(id, detail);
                     }
                     Err(err) => self.status_error = Some(err),
                 },
                 BgEvent::Tasks(Ok(list)) => {
+                    self.prefetch_avatars_for_messages(&list);
                     self.tasks = list;
                 }
                 BgEvent::Tasks(Err(err)) => {
                     self.status_error = Some(err);
                 }
                 BgEvent::People(list) => {
+                    let urls: Vec<String> = list.iter().filter_map(|p| p.avatar.clone()).collect();
                     self.people = list;
+                    for url in urls {
+                        self.ensure_avatar(&url);
+                    }
                 }
                 BgEvent::Sent {
                     channel,
@@ -1073,6 +1181,11 @@ impl AppState {
                     self.fetch_tasks();
                     if channels_changed {
                         self.fetch_channels();
+                    }
+                }
+                BgEvent::AvatarLoaded { url, pixels } => {
+                    if let Some(p) = pixels {
+                        self.remote_avatars.insert(url, p);
                     }
                 }
             }

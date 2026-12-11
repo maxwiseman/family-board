@@ -3,49 +3,18 @@ use std::sync::OnceLock;
 
 use rune::Pixels;
 
-struct DecodedPng {
-    width: u32,
-    height: u32,
-    rgba: Vec<u8>,
-}
-
-fn decode_png(bytes: &[u8]) -> Option<DecodedPng> {
-    let mut decoder = png::Decoder::new(bytes);
-    decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
-    let mut reader = decoder.read_info().ok()?;
-    let mut buf = vec![0; reader.output_buffer_size()];
-    let info = reader.next_frame(&mut buf).ok()?;
-    let raw = &buf[..info.buffer_size()];
-    let rgba = match info.color_type {
-        png::ColorType::Rgba => raw.to_vec(),
-        png::ColorType::Rgb => {
-            let mut out = Vec::with_capacity((info.width * info.height * 4) as usize);
-            for chunk in raw.chunks_exact(3) {
-                out.extend_from_slice(&[chunk[0], chunk[1], chunk[2], 255]);
-            }
-            out
-        }
-        png::ColorType::GrayscaleAlpha => {
-            let mut out = Vec::with_capacity((info.width * info.height * 4) as usize);
-            for chunk in raw.chunks_exact(2) {
-                out.extend_from_slice(&[chunk[0], chunk[0], chunk[0], chunk[1]]);
-            }
-            out
-        }
-        png::ColorType::Grayscale => {
-            let mut out = Vec::with_capacity((info.width * info.height * 4) as usize);
-            for &g in raw {
-                out.extend_from_slice(&[g, g, g, 255]);
-            }
-            out
-        }
-        png::ColorType::Indexed => return None,
+/// Decodes PNG, JPEG, WebP, or GIF image bytes into GPU-ready `rune::Pixels`.
+/// Scales very large avatars down to at most 256×256 so memory stays tiny.
+pub fn decode_image_bytes(bytes: &[u8]) -> Option<Pixels> {
+    let img = image::load_from_memory(bytes).ok()?;
+    let img = if img.width() > 256 || img.height() > 256 {
+        img.resize_to_fill(256, 256, image::imageops::FilterType::Triangle)
+    } else {
+        img
     };
-    Some(DecodedPng {
-        width: info.width,
-        height: info.height,
-        rgba,
-    })
+    let rgba = img.to_rgba8();
+    let (w, h) = rgba.dimensions();
+    Some(Pixels::from_rgba(w, h, rgba.into_raw()))
 }
 
 fn store() -> &'static HashMap<&'static str, Pixels> {
@@ -63,8 +32,7 @@ fn store() -> &'static HashMap<&'static str, Pixels> {
         ];
         let mut map = HashMap::new();
         for (name, bytes) in raw {
-            if let Some(img) = decode_png(bytes) {
-                let pixels = Pixels::from_rgba(img.width, img.height, img.rgba);
+            if let Some(pixels) = decode_image_bytes(bytes) {
                 map.insert(*name, pixels);
             }
         }

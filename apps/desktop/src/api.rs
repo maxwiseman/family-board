@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read};
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -15,13 +15,16 @@ use crate::models::{
 pub struct SavedSession {
     pub base_url: String,
     pub token: Option<String>,
+    #[serde(default)]
+    pub channel_order: Vec<String>,
 }
 
 impl Default for SavedSession {
     fn default() -> Self {
         Self {
-            base_url: "http://localhost:3000".into(),
+            base_url: "https://family-board.maxw.ai".into(),
             token: None,
+            channel_order: Vec::new(),
         }
     }
 }
@@ -290,6 +293,29 @@ impl BoardClient {
             .map_err(Self::map_err)?;
         let env: PeopleEnvelope = resp.into_json().map_err(|e| format!("Decode error: {e}"))?;
         Ok(env.people)
+    }
+
+    /// Fetches raw image bytes for a relative board path (sending Bearer auth) or an absolute URL.
+    pub fn fetch_bytes(&self, path_or_url: &str) -> Result<Vec<u8>, String> {
+        let is_abs = path_or_url.starts_with("http://") || path_or_url.starts_with("https://");
+        let target = if is_abs {
+            path_or_url.to_string()
+        } else {
+            self.url(path_or_url)
+        };
+        let mut req = self.agent().get(&target);
+        if !is_abs {
+            if let Some(token) = &self.token {
+                req = req.set("Authorization", &format!("Bearer {token}"));
+            }
+        }
+        let resp = req.call().map_err(Self::map_err)?;
+        let mut buf = Vec::new();
+        resp.into_reader()
+            .take(5 * 1024 * 1024)
+            .read_to_end(&mut buf)
+            .map_err(|e| e.to_string())?;
+        Ok(buf)
     }
 
     /// Streams SSE lines from `/api/family/events`, calling `on_event` for each parsed event.

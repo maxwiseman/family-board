@@ -1,8 +1,13 @@
+use std::collections::HashMap;
+
 use rune::{
-    Color, Cursor, Cx, El, Key, KeyEvent, PayloadHoverPhase, ScrollSpec, SystemMaterial, TextEdit,
-    TextStyle, Tx, auto_grow, col, el, icon, row, secret_input, text, text_input,
+    Color, Cursor, Cx, El, Key, KeyEvent, PayloadHoverPhase, Pixels, ScrollSpec, SystemMaterial,
+    TextEdit, TextStyle, Tx, auto_grow, col, el, icon, row, secret_input, text, text_input,
 };
 use rune_kit::{Kit, Markdown};
+
+#[derive(Clone, Debug)]
+struct ChannelDrag(String);
 
 use crate::avatars::agent_logo_pixels;
 use crate::models::{
@@ -346,8 +351,15 @@ fn sidebar_view(s: &AppState, has_traffic_lights: bool, th: &BoardTheme, kit: &K
     let mut channel_list = col().key("sidebar-channels").w_full().gap(2.0);
     for ch in &s.channels {
         let active = s.view == MainView::Board && s.active_channel == ch.path;
+        let is_dragging = s.dragging_channel.as_deref() == Some(ch.path.as_str());
+        let is_drop_target = s.dragging_channel.is_some()
+            && !is_dragging
+            && s.drop_hover_channel.as_deref() == Some(ch.path.as_str());
         let path = ch.path.clone();
-        let row_el = row()
+        let drag_path = ch.path.clone();
+        let hover_path = ch.path.clone();
+        let drop_path = ch.path.clone();
+        let mut row_el = row()
             .key(format!("ch-{}", ch.path))
             .w_full()
             .h(32.0)
@@ -357,8 +369,43 @@ fn sidebar_view(s: &AppState, has_traffic_lights: bool, th: &BoardTheme, kit: &K
             .radius(8.0)
             .fill(if active { th.sidebar_accent } else { Color::TRANSPARENT })
             .hover(if active { th.sidebar_accent } else { th.sidebar_hover })
+            .border(
+                1.5,
+                if is_drop_target {
+                    th.primary_bright
+                } else {
+                    Color::TRANSPARENT
+                },
+            )
             .cursor(Cursor::Pointer)
             .no_window_drag()
+            .drag_payload(ChannelDrag(drag_path))
+            .on_payload_drag_start(|s: &mut AppState, payload, tx: &mut Tx| {
+                tx.instant();
+                if let Some(ch) = payload.downcast_ref::<ChannelDrag>() {
+                    s.dragging_channel = Some(ch.0.clone());
+                }
+            })
+            .on_payload_drag_end(|s: &mut AppState, _, tx: &mut Tx| {
+                tx.instant();
+                s.dragging_channel = None;
+                s.drop_hover_channel = None;
+            })
+            .accepts_payload(|_: &AppState, payload| payload.is::<ChannelDrag>())
+            .on_payload_hover(move |s: &mut AppState, hover, tx: &mut Tx| {
+                tx.instant();
+                if matches!(hover.phase(), PayloadHoverPhase::Leave) {
+                    if s.drop_hover_channel.as_deref() == Some(hover_path.as_str()) {
+                        s.drop_hover_channel = None;
+                    }
+                } else {
+                    s.drop_hover_channel = Some(hover_path.clone());
+                }
+            })
+            .on_payload_drop_as::<AppState, ChannelDrag>(move |s, drag, _, tx: &mut Tx| {
+                tx.instant();
+                s.reorder_channel(&drag.0, &drop_path);
+            })
             .child(
                 icon(&HASH, 15.0).color(if active { th.sidebar_fg } else { th.muted_fg }),
             )
@@ -373,6 +420,9 @@ fn sidebar_view(s: &AppState, has_traffic_lights: bool, th: &BoardTheme, kit: &K
                 tx.instant();
                 s.select_channel(path.clone());
             });
+        if is_dragging {
+            row_el = row_el.opacity(0.35);
+        }
         channel_list = channel_list.child(row_el);
     }
 
@@ -431,6 +481,33 @@ fn sidebar_view(s: &AppState, has_traffic_lights: bool, th: &BoardTheme, kit: &K
         .map(|u| u.email.clone())
         .unwrap_or_default();
 
+    let user_avatar = if let Some(pixels) = s
+        .user
+        .as_ref()
+        .and_then(|u| u.image.as_deref())
+        .and_then(|url| s.remote_avatars.get(url))
+    {
+        el().key("sidebar-user-avatar")
+            .size(30.0, 30.0)
+            .radius(15.0)
+            .clip_rounded(15.0)
+            .border(0.5, th.border)
+            .pixels(pixels)
+    } else {
+        el().key("sidebar-user-avatar")
+            .size(30.0, 30.0)
+            .radius(15.0)
+            .clip_rounded(15.0)
+            .center()
+            .fill(th.sidebar_accent)
+            .border(1.0, th.border)
+            .child(
+                text(initials(&user_name))
+                    .font(TextStyle::new(11.5, 600.0))
+                    .color(th.sidebar_fg),
+            )
+    };
+
     let footer = row()
         .key("sidebar-footer")
         .w_full()
@@ -440,19 +517,7 @@ fn sidebar_view(s: &AppState, has_traffic_lights: bool, th: &BoardTheme, kit: &K
         .center_y()
         .radius(10.0)
         .hover(th.sidebar_hover)
-        .child(
-            el().key("sidebar-user-avatar")
-                .size(30.0, 30.0)
-                .radius(15.0)
-                .center()
-                .fill(th.sidebar_accent)
-                .border(1.0, th.border)
-                .child(
-                    text(initials(&user_name))
-                        .font(kit.ty.small_medium)
-                        .color(th.sidebar_fg),
-                ),
-        )
+        .child(user_avatar)
         .child(
             col()
                 .key("sidebar-user-info")
@@ -682,7 +747,7 @@ fn board_panel(s: &AppState, th: &BoardTheme, kit: &Kit) -> El {
         });
         let active = s.selected_thread.as_deref() == Some(msg.id.as_str());
         let hovered = s.hovered_message.as_deref() == Some(msg.id.as_str());
-        feed_col = feed_col.child(message_row(msg, compact, active, hovered, true, th, kit));
+        feed_col = feed_col.child(message_row(msg, compact, active, hovered, true, &s.remote_avatars, th, kit));
         prev_msg = Some(msg);
     }
 
@@ -730,6 +795,7 @@ fn board_panel(s: &AppState, th: &BoardTheme, kit: &Kit) -> El {
             &mentions,
             s.mention_highlight,
             false,
+            &s.remote_avatars,
             |s| &mut s.channel_composer,
             |s| s.send_channel_message(),
             th,
@@ -773,8 +839,21 @@ fn day_divider(day_key: &str, label: &str, th: &BoardTheme, kit: &Kit) -> El {
         .child(el().grow(1.0).h(1.0).fill(th.border))
 }
 
-fn sender_avatar(msg: &Message, size: f32, th: &BoardTheme, _kit: &Kit) -> El {
+fn sender_avatar(
+    msg: &Message,
+    size: f32,
+    remote: &HashMap<String, Pixels>,
+    th: &BoardTheme,
+) -> El {
     let radius = size / 2.0;
+    if let Some(pixels) = msg.avatar.as_deref().and_then(|url| remote.get(url)) {
+        return el()
+            .size(size, size)
+            .radius(radius)
+            .clip_rounded(radius)
+            .border(0.5, th.border)
+            .pixels(pixels);
+    }
     if let Some(agent) = &msg.agent {
         if let Some(pixels) = agent_logo_pixels(agent, msg.agent_name.as_deref()) {
             return el()
@@ -828,6 +907,7 @@ fn message_row(
     active: bool,
     hovered: bool,
     allow_open_thread: bool,
+    remote: &HashMap<String, Pixels>,
     th: &BoardTheme,
     kit: &Kit,
 ) -> El {
@@ -908,7 +988,7 @@ fn message_row(
     } else {
         el().key(format!("msg-avatar-{}", msg.id))
             .pt(2.0)
-            .child(sender_avatar(msg, 34.0, th, kit))
+            .child(sender_avatar(msg, 34.0, remote, th))
     };
 
     let base_row = row()
@@ -1012,6 +1092,7 @@ fn composer_view(
     mentions: &[Person],
     mention_highlight: usize,
     is_thread: bool,
+    remote: &HashMap<String, Pixels>,
     accessor: fn(&mut AppState) -> &mut TextEdit,
     on_send: fn(&mut AppState),
     th: &BoardTheme,
@@ -1161,7 +1242,15 @@ fn composer_view(
         for (index, person) in mentions.iter().enumerate() {
             let handle = person.handle.clone();
             let selected = index == active_idx;
-            let avatar = if let Some(agent) = &person.agent {
+            let avatar = if let Some(pixels) =
+                person.avatar.as_deref().and_then(|url| remote.get(url))
+            {
+                el().key(format!("mention-av-{}", person.id))
+                    .size(24.0, 24.0)
+                    .radius(12.0)
+                    .clip_rounded(12.0)
+                    .pixels(pixels)
+            } else if let Some(agent) = &person.agent {
                 if let Some(pixels) = agent_logo_pixels(agent, person.display_name.as_deref()) {
                     el().key(format!("mention-av-{}", person.id))
                         .size(24.0, 24.0)
@@ -1437,7 +1526,7 @@ fn tasks_panel(s: &AppState, th: &BoardTheme, kit: &Kit) -> El {
                 for task in &items {
                     let active = s.selected_thread.as_deref() == Some(task.id.as_str());
                     let is_dragging = s.dragging_task.as_deref() == Some(task.id.as_str());
-                    cards = cards.child(task_card(task, active, is_dragging, th, kit));
+                    cards = cards.child(task_card(task, active, is_dragging, &s.remote_avatars, th, kit));
                 }
             }
 
@@ -1522,7 +1611,14 @@ fn tasks_panel(s: &AppState, th: &BoardTheme, kit: &Kit) -> El {
         .child(content.child(board_body))
 }
 
-fn task_card(msg: &Message, active: bool, is_dragging: bool, th: &BoardTheme, kit: &Kit) -> El {
+fn task_card(
+    msg: &Message,
+    active: bool,
+    is_dragging: bool,
+    remote: &HashMap<String, Pixels>,
+    th: &BoardTheme,
+    kit: &Kit,
+) -> El {
     let id = msg.id.clone();
     let drag_id = msg.id.clone();
     let mut card = col()
@@ -1637,7 +1733,7 @@ fn task_card(msg: &Message, active: bool, is_dragging: bool, th: &BoardTheme, ki
     let right = row()
         .gap(5.0)
         .center_y()
-        .child(sender_avatar(msg, 20.0, th, kit))
+        .child(sender_avatar(msg, 20.0, remote, th))
         .child(
             text(person_label)
                 .font(TextStyle::new(11.5, 400.0))
@@ -1744,7 +1840,7 @@ fn thread_panel(s: &AppState, thread_id: &str, th: &BoardTheme, kit: &Kit) -> El
         .gap(6.0);
 
     if let Some(d) = detail {
-        body_content = body_content.child(message_row(&d.message, false, false, false, false, th, kit));
+        body_content = body_content.child(message_row(&d.message, false, false, false, false, &s.remote_avatars, th, kit));
 
         if let Some(task) = &d.message.task {
             body_content = body_content.child(task_detail_card(&d.message, task.state, th, kit));
@@ -1770,7 +1866,7 @@ fn thread_panel(s: &AppState, thread_id: &str, th: &BoardTheme, kit: &Kit) -> El
         let mut prev: Option<&Message> = None;
         for reply in &d.replies {
             let compact = prev.is_some_and(|p| p.author == reply.author);
-            body_content = body_content.child(message_row(reply, compact, false, false, false, th, kit));
+            body_content = body_content.child(message_row(reply, compact, false, false, false, &s.remote_avatars, th, kit));
             prev = Some(reply);
         }
     } else {
@@ -1806,6 +1902,7 @@ fn thread_panel(s: &AppState, thread_id: &str, th: &BoardTheme, kit: &Kit) -> El
             &mentions,
             s.mention_highlight,
             true,
+            &s.remote_avatars,
             |s| &mut s.thread_composer,
             |s| s.send_thread_reply(),
             th,
@@ -2034,15 +2131,28 @@ fn settings_panel(s: &AppState, th: &BoardTheme, kit: &Kit) -> El {
                             .gap(12.0)
                             .center_y()
                             .child(
-                                el().size(44.0, 44.0)
-                                    .radius(22.0)
-                                    .center()
-                                    .fill(th.primary)
-                                    .child(
-                                        text(initials(&name))
-                                            .font(kit.ty.ui_medium)
-                                            .color(th.primary_fg),
-                                    ),
+                                if let Some(pixels) = s
+                                    .user
+                                    .as_ref()
+                                    .and_then(|u| u.image.as_deref())
+                                    .and_then(|url| s.remote_avatars.get(url))
+                                {
+                                    el().size(44.0, 44.0)
+                                        .radius(22.0)
+                                        .clip_rounded(22.0)
+                                        .border(0.5, th.border)
+                                        .pixels(pixels)
+                                } else {
+                                    el().size(44.0, 44.0)
+                                        .radius(22.0)
+                                        .center()
+                                        .fill(th.primary)
+                                        .child(
+                                            text(initials(&name))
+                                                .font(kit.ty.ui_medium)
+                                                .color(th.primary_fg),
+                                        )
+                                },
                             )
                             .child(
                                 col()
@@ -2113,7 +2223,16 @@ fn settings_panel(s: &AppState, th: &BoardTheme, kit: &Kit) -> El {
                 );
             } else {
                 for person in agents {
-                    let avatar = if let Some(agent) = &person.agent {
+                    let avatar = if let Some(pixels) = person
+                        .avatar
+                        .as_deref()
+                        .and_then(|url| s.remote_avatars.get(url))
+                    {
+                        el().size(32.0, 32.0)
+                            .radius(16.0)
+                            .clip_rounded(16.0)
+                            .pixels(pixels)
+                    } else if let Some(agent) = &person.agent {
                         if let Some(pixels) =
                             agent_logo_pixels(agent, person.display_name.as_deref())
                         {
@@ -2174,23 +2293,33 @@ fn settings_panel(s: &AppState, th: &BoardTheme, kit: &Kit) -> El {
 
             let mut family_list = col().gap(10.0);
             for person in members {
+                let member_avatar = if let Some(pixels) = person
+                    .avatar
+                    .as_deref()
+                    .and_then(|url| s.remote_avatars.get(url))
+                {
+                    el().size(32.0, 32.0)
+                        .radius(16.0)
+                        .clip_rounded(16.0)
+                        .pixels(pixels)
+                } else {
+                    el().size(32.0, 32.0)
+                        .radius(16.0)
+                        .center()
+                        .fill(th.muted)
+                        .child(
+                            text(initials(&person.name))
+                                .font(kit.ty.small_medium)
+                                .color(th.muted_fg),
+                        )
+                };
                 family_list = family_list.child(
                     row()
                         .key(format!("member-row-{}", person.id))
                         .w_full()
                         .gap(12.0)
                         .center_y()
-                        .child(
-                            el().size(32.0, 32.0)
-                                .radius(16.0)
-                                .center()
-                                .fill(th.muted)
-                                .child(
-                                    text(initials(&person.name))
-                                        .font(kit.ty.small_medium)
-                                        .color(th.muted_fg),
-                                ),
-                        )
+                        .child(member_avatar)
                         .child(
                             col()
                                 .gap(1.0)

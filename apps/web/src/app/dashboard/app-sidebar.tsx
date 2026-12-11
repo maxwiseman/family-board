@@ -1,6 +1,17 @@
 "use client";
 
 import {
+	DndContext,
+	type DragEndEvent,
+	DragOverlay,
+	PointerSensor,
+	TouchSensor,
+	useDraggable,
+	useDroppable,
+	useSensor,
+	useSensors,
+} from "@dnd-kit/core";
+import {
 	Avatar,
 	AvatarFallback,
 	AvatarImage,
@@ -49,6 +60,7 @@ import {
 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useTheme } from "next-themes";
+import { useId, useState } from "react";
 
 import { authClient } from "@/lib/auth-client";
 
@@ -67,6 +79,7 @@ export function AppSidebar({
 	disabled,
 	user,
 	onSelectChannel,
+	onReorderChannel,
 	onNewChannel,
 	onOpenSettings,
 	live,
@@ -85,14 +98,32 @@ export function AppSidebar({
 	disabled: boolean;
 	user: SidebarUser;
 	onSelectChannel: (path: string) => void;
+	onReorderChannel?: (from: string, to: string) => void;
 	onNewChannel: () => void;
 	onOpenSettings: (tab: SettingsTab) => void;
 	onRetry: () => void;
 }) {
 	const { isMobile, setOpenMobile } = useSidebar();
+	const dndId = useId();
+	const [draggingChannel, setDraggingChannel] = useState<string | null>(null);
+	const sensors = useSensors(
+		useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
+		useSensor(TouchSensor, {
+			activationConstraint: { delay: 200, tolerance: 5 },
+		}),
+	);
 	const close = () => {
 		if (isMobile) setOpenMobile(false);
 	};
+
+	function handleDragEnd(event: DragEndEvent) {
+		setDraggingChannel(null);
+		const from = String(event.active.id);
+		const to = event.over ? String(event.over.id) : null;
+		if (to && from !== to) {
+			onReorderChannel?.(from, to);
+		}
+	}
 
 	return (
 		<Sidebar variant="inset">
@@ -132,50 +163,56 @@ export function AppSidebar({
 						<span className="sr-only">New channel</span>
 					</SidebarGroupAction>
 					<SidebarGroupContent>
-						<SidebarMenu>
-							{channels.map((path) => (
-								<SidebarMenuItem key={path}>
-									<SidebarMenuButton
-										isActive={view === "board" && activeChannel === path}
+						<DndContext
+							id={dndId}
+							sensors={sensors}
+							onDragStart={(event) =>
+								setDraggingChannel(String(event.active.id))
+							}
+							onDragCancel={() => setDraggingChannel(null)}
+							onDragEnd={handleDragEnd}
+						>
+							<SidebarMenu>
+								{channels.map((path) => (
+									<DraggableChannelItem
+										key={path}
+										path={path}
+										active={view === "board" && activeChannel === path}
 										disabled={disabled}
-										onClick={() => {
+										dragging={draggingChannel === path}
+										onSelect={() => {
 											onSelectChannel(path);
 											close();
 										}}
-										onPointerEnter={() =>
-											prefetchBoard(
-												`/api/family/threads?channel=${encodeURIComponent(path)}`,
-											)
-										}
-										onFocus={() =>
-											prefetchBoard(
-												`/api/family/threads?channel=${encodeURIComponent(path)}`,
-											)
-										}
-									>
-										<Hash />
-										<span>{path}</span>
-									</SidebarMenuButton>
-								</SidebarMenuItem>
-							))}
-							{loading &&
-								Array.from({ length: 3 }, (_, index) => (
-									<SidebarMenuItem key={index}>
-										<SidebarMenuSkeleton showIcon />
-									</SidebarMenuItem>
+									/>
 								))}
-							{error && (
-								<SidebarMenuItem>
-									<SidebarMenuButton
-										onClick={onRetry}
-										className="text-muted-foreground"
-									>
-										<RefreshCw />
-										<span>Couldn't sync · Retry</span>
-									</SidebarMenuButton>
-								</SidebarMenuItem>
-							)}
-						</SidebarMenu>
+								{loading &&
+									Array.from({ length: 3 }, (_, index) => (
+										<SidebarMenuItem key={index}>
+											<SidebarMenuSkeleton showIcon />
+										</SidebarMenuItem>
+									))}
+								{error && (
+									<SidebarMenuItem>
+										<SidebarMenuButton
+											onClick={onRetry}
+											className="text-muted-foreground"
+										>
+											<RefreshCw />
+											<span>Couldn't sync · Retry</span>
+										</SidebarMenuButton>
+									</SidebarMenuItem>
+								)}
+							</SidebarMenu>
+							<DragOverlay dropAnimation={null}>
+								{draggingChannel ? (
+									<div className="bg-sidebar-accent text-sidebar-accent-foreground flex h-8 items-center gap-2 rounded-md px-2 text-sm font-medium shadow-md ring-1 ring-sidebar-border">
+										<Hash className="size-4 shrink-0 opacity-70" />
+										<span className="truncate">{draggingChannel}</span>
+									</div>
+								) : null}
+							</DragOverlay>
+						</DndContext>
 					</SidebarGroupContent>
 				</SidebarGroup>
 				<SidebarGroup>
@@ -323,5 +360,63 @@ function UserMenu({
 				</DropdownMenu>
 			</SidebarMenuItem>
 		</SidebarMenu>
+	);
+}
+
+function DraggableChannelItem({
+	path,
+	active,
+	disabled,
+	dragging,
+	onSelect,
+}: {
+	path: string;
+	active: boolean;
+	disabled: boolean;
+	dragging: boolean;
+	onSelect: () => void;
+}) {
+	const {
+		attributes,
+		listeners,
+		setNodeRef: setDragRef,
+	} = useDraggable({ id: path, disabled });
+	const { isOver, setNodeRef: setDropRef } = useDroppable({ id: path });
+
+	return (
+		<SidebarMenuItem
+			ref={(node) => {
+				setDragRef(node);
+				setDropRef(node);
+			}}
+			className={
+				dragging
+					? "opacity-40"
+					: isOver
+						? "ring-sidebar-primary/80 rounded-md ring-2 ring-inset"
+						: undefined
+			}
+		>
+			<SidebarMenuButton
+				isActive={active}
+				disabled={disabled}
+				onClick={onSelect}
+				onPointerEnter={() =>
+					prefetchBoard(
+						`/api/family/threads?channel=${encodeURIComponent(path)}`,
+					)
+				}
+				onFocus={() =>
+					prefetchBoard(
+						`/api/family/threads?channel=${encodeURIComponent(path)}`,
+					)
+				}
+				{...listeners}
+				{...attributes}
+			>
+				<Hash />
+				<span>{path}</span>
+			</SidebarMenuButton>
+		</SidebarMenuItem>
 	);
 }
