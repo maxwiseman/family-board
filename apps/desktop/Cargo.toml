@@ -1,0 +1,21 @@
+[package]
+name = "family-board-desktop"
+version = "0.1.0"
+edition = "2024"
+description = "Native GPU-rendered Family Board desktop app built with Rune"
+
+[dependencies]
+rune = { git = "https://github.com/anomalyco/rune", rev = "7b724be4cec2bb6145ece229bca3e1ef13bfe580" }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "7b724be4cec2bb6145ece229bca3e1ef13bfe580", default-features = false, features = ["markdown"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ureq = { version = "2", features = ["json"] }
+dirs = "6"
+png = "0.17"
+
+[patch.crates-io]
+winit = { git = "https://github.com/anomalyco/rune", rev = "7b724be4cec2bb6145ece229bca3e1ef13bfe580" }
+sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "7b724be4cec2bb6145ece229bca3e1ef13bfe580" }
+parley_engine = { git = "https://github.com/anomalyco/rune", rev = "7b724be4cec2bb6145ece229bca3e1ef13bfe580" }
+wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "7b724be4cec2bb6145ece229bca3e1ef13bfe580" }
+naga = { git = "https://github.com/anomalyco/rune", rev = "7b724be4cec2bb6145ece229bca3e1ef13bfe580" }

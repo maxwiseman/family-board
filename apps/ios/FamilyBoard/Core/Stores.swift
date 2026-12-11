@@ -1,0 +1,257 @@
+import Foundation
+import Observation
+
+/// Who's signed in, and the service talking to the board on their behalf.
+@Observable
+final class SessionStore {
+    enum Phase { case restoring, signedOut, signedIn(SessionUser) }
+
+    private(set) var phase: Phase = .restoring
+    private(set) var service: any BoardService
+    let isMock: Bool
+
+    /// Where the board lives. Editable on the sign-in screen and in Settings.
+    var baseURL: String {
+        didSet { UserDefaults.standard.set(baseURL, forKey: "baseURL") }
+    }
+
+    init(mock: Bool) {
+        isMock = mock
+        baseURL = UserDefaults.standard.string(forKey: "baseURL") ?? "http://localhost:3000"
+        service = mock ? MockBoardService() : LiveBoardService(baseURL: URL(string: "http://localhost:3000")!, token: nil)
+        if !mock { service = makeService(token: TokenStore.load()) }
+    }
+
+    var user: SessionUser? {
+        if case let .signedIn(user) = phase { user } else { nil }
+    }
+
+    private func makeService(token: String?) -> any BoardService {
+        if isMock { return MockBoardService() }
+        let url = URL(string: baseURL) ?? URL(string: "http://localhost:3000")!
+        return LiveBoardService(baseURL: url, token: token)
+    }
+
+    func restore() async {
+        if isMock { phase = .signedIn(MockBoardService.me); return }
+        guard TokenStore.load() != nil else { phase = .signedOut; return }
+        do {
+            phase = .signedIn(try await service.currentUser())
+        } catch let error as BoardError where error.status == 401 {
+            TokenStore.clear()
+            phase = .signedOut
+        } catch {
+            // Offline: keep the saved token and try again on the next launch.
+            phase = .signedOut
+        }
+    }
+
+    func signIn(email: String, password: String) async throws {
+        let signer = makeService(token: nil)
+        let (token, user) = try await signer.signIn(email: email, password: password)
+        if !isMock { TokenStore.save(token) }
+        service = makeService(token: token)
+        phase = .signedIn(user)
+    }
+
+    func signOut() async {
+        await service.signOut()
+        TokenStore.clear()
+        service = makeService(token: nil)
+        phase = .signedOut
+    }
+}
+
+/// A value the UI shows, its last error, and whether a load is in flight.
+struct Loadable<Value> {
+    var value: Value?
+    var error: String?
+    var isLoading = false
+}
+
+/// The board's data for the signed-in member, kept fresh by live events (stale-while-revalidate:
+/// cached values show immediately while a reload runs).
+@Observable
+final class BoardStore {
+    enum LiveState { case connecting, live, offline }
+
+    private let service: any BoardService
+    let me: SessionUser
+
+    var channels = Loadable<[Channel]>()
+    private(set) var feeds: [String: Loadable<[Message]>] = [:]
+    private(set) var threads: [String: Loadable<ThreadDetail>] = [:]
+    var tasks = Loadable<[Message]>()
+    private(set) var people: [Person] = []
+    private(set) var liveState: LiveState = .connecting
+
+    private var liveTask: Task<Void, Never>?
+    private var lastEventID: String?
+
+    init(service: any BoardService, me: SessionUser) {
+        self.service = service
+        self.me = me
+    }
+
+    func feed(_ channel: String) -> Loadable<[Message]> { feeds[channel] ?? Loadable() }
+    func thread(_ id: String) -> Loadable<ThreadDetail> { threads[id] ?? Loadable() }
+
+    // MARK: Loading
+
+    func loadChannels() async {
+        channels.isLoading = true
+        do {
+            var list = try await service.channels()
+            if !list.contains(where: { $0.path == "general" }) { list.insert(Channel(path: "general"), at: 0) }
+            channels.value = list
+            channels.error = nil
+        } catch { channels.error = error.localizedDescription }
+        channels.isLoading = false
+    }
+
+    func loadFeed(_ channel: String) async {
+        feeds[channel, default: Loadable()].isLoading = true
+        do {
+            let messages = try await service.threads(channel: channel).sorted { $0.date < $1.date }
+            feeds[channel] = Loadable(value: messages, error: nil, isLoading: false)
+        } catch {
+            feeds[channel]?.error = error.localizedDescription
+            feeds[channel]?.isLoading = false
+        }
+    }
+
+    func loadThread(_ id: String) async {
+        threads[id, default: Loadable()].isLoading = true
+        do {
+            threads[id] = Loadable(value: try await service.thread(id: id), error: nil, isLoading: false)
+        } catch {
+            threads[id]?.error = error.localizedDescription
+            threads[id]?.isLoading = false
+        }
+    }
+
+    func loadTasks() async {
+        tasks.isLoading = true
+        do {
+            tasks.value = try await service.tasks()
+            tasks.error = nil
+        } catch { tasks.error = error.localizedDescription }
+        tasks.isLoading = false
+    }
+
+    func loadPeople() async {
+        if let list = try? await service.people() { people = list }
+    }
+
+    // MARK: Writing
+
+    /// Posts a new thread (or, with `thread`, a reply). Mentions typed as `@handle` are settled
+    /// to exact `@[actor-id]` tokens first, so they work for anyone.
+    func send(_ text: String, channel: String, thread: String? = nil, attachments: [MessageAttachment] = []) async throws {
+        let settled = Mentions.settle(text, people: people)
+        let ids = attachments.map(\.id)
+        if let thread {
+            _ = try await service.reply(to: thread, text: settled, attachments: ids)
+            await loadThread(thread)
+        } else {
+            _ = try await service.post(channel: channel, text: settled, attachments: ids)
+        }
+        await loadFeed(channel)
+    }
+
+    func upload(_ data: Data, name: String, type: String) async throws -> MessageAttachment {
+        try await service.upload(data: data, name: name, type: type)
+    }
+
+    func createTask(channel: String, text: String) async throws {
+        _ = try await service.createTask(channel: channel, text: text)
+        await loadTasks()
+        await loadFeed(channel)
+    }
+
+    func makeTask(_ message: Message) async throws {
+        _ = try await service.makeTask(threadID: message.id)
+        await reloadTaskViews(message)
+    }
+
+    func taskAction(_ action: TaskAction, on message: Message, reason: String? = nil) async throws {
+        try await service.taskAction(action, id: message.id, reason: reason)
+        await reloadTaskViews(message)
+    }
+
+    private func reloadTaskViews(_ message: Message) async {
+        async let a: Void = loadTasks()
+        async let b: Void = loadThread(message.id)
+        async let c: Void = loadFeed(message.channel)
+        _ = await (a, b, c)
+    }
+
+    func imageData(_ path: String) async throws -> Data { try await service.imageData(path: path) }
+
+    // MARK: Live updates
+
+    /// Follows the board's event stream, reconnecting with backoff and resuming where it left off.
+    func startLive() {
+        guard liveTask == nil else { return }
+        liveTask = Task { [weak self] in
+            var delay: Duration = .seconds(1)
+            while !Task.isCancelled {
+                guard let self else { return }
+                self.liveState = .connecting
+                do {
+                    let lines = try await self.service.eventLines(lastEventID: self.lastEventID)
+                    self.liveState = .live
+                    delay = .seconds(1)
+                    for try await line in lines {
+                        self.handle(line: line)
+                    }
+                } catch {
+                    if Task.isCancelled { return }
+                }
+                self.liveState = .offline
+                try? await Task.sleep(for: delay)
+                delay = min(delay * 2, .seconds(30))
+            }
+        }
+    }
+
+    func stopLive() {
+        liveTask?.cancel()
+        liveTask = nil
+        liveState = .offline
+    }
+
+    private struct Event: Decodable {
+        struct Ref: Decodable { let id: String?; let channel: String?; let re: String? }
+        let type: String
+        let payload: Ref?
+        let message: Ref?
+    }
+
+    private func handle(line: String) {
+        if line.hasPrefix("id:") {
+            let id = line.dropFirst(3).trimmingCharacters(in: .whitespaces)
+            if !id.isEmpty { lastEventID = id }
+            return
+        }
+        guard line.hasPrefix("data:"),
+              let data = line.dropFirst(5).trimmingCharacters(in: .whitespaces).data(using: .utf8),
+              let event = try? JSONDecoder().decode(Event.self, from: data) else { return }
+        apply(event)
+    }
+
+    /// Reloads exactly what an event touches (same rules as the web app's live.ts).
+    private func apply(_ event: Event) {
+        let channel = event.message?.channel ?? event.payload?.channel
+        let id = event.message?.id ?? event.payload?.id
+        let root = event.message?.re ?? event.payload?.re ?? id
+        Task {
+            if let channel, feeds[channel] != nil { await loadFeed(channel) }
+            if let root, threads[root] != nil { await loadThread(root) }
+            if tasks.value != nil { await loadTasks() }
+            if event.type == "channel.created" || (event.type == "message.posted" && event.message?.re == nil) {
+                await loadChannels()
+            }
+        }
+    }
+}

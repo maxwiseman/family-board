@@ -9,7 +9,7 @@ import * as schema from "@family-board/db/schema/auth";
 import { betterAuth } from "better-auth";
 import { APIError, createAuthMiddleware } from "better-auth/api";
 import { nextCookies } from "better-auth/next-js";
-import { jwt } from "better-auth/plugins";
+import { bearer, jwt } from "better-auth/plugins";
 
 export type AuthConfig = {
   BETTER_AUTH_URL: string;
@@ -80,6 +80,9 @@ export function createAuth(env: AuthConfig, database: Database) {
     rateLimit: { enabled: true, storage: "database" },
     plugins: [
       jwt({ disableSettingJwtHeader: true }),
+      // Native apps (iOS, desktop) sign in for a session token and send it as
+      // `Authorization: Bearer`, since they don't keep browser cookies.
+      bearer(),
       mcp({
         loginPage: "/login",
         consentPage: "/consent",

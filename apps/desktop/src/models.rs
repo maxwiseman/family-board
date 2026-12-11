@@ -1,0 +1,380 @@
+use std::collections::HashMap;
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Channel {
+    pub path: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct MessageAttachment {
+    pub id: String,
+    pub name: String,
+    #[serde(rename = "type")]
+    pub mime_type: String,
+    pub size: usize,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct AgentColor {
+    pub hue: f32,
+    pub chroma: f32,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Mention {
+    pub name: String,
+    pub agent: Option<bool>,
+    pub owner: Option<String>,
+    pub display_name: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskActor {
+    pub id: String,
+    pub name: String,
+    pub agent: Option<bool>,
+    pub owner: Option<String>,
+    pub display_name: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TaskState {
+    Waiting,
+    Ready,
+    Claimed,
+    Blocked,
+    Completed,
+    Failed,
+    Canceled,
+}
+
+impl TaskState {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Waiting => "Waiting",
+            Self::Ready => "To do",
+            Self::Claimed => "In progress",
+            Self::Blocked => "Blocked",
+            Self::Completed => "Done",
+            Self::Failed => "Failed",
+            Self::Canceled => "Canceled",
+        }
+    }
+
+    pub fn is_open(self) -> bool {
+        matches!(self, Self::Waiting | Self::Ready | Self::Claimed | Self::Blocked)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TaskAction {
+    Complete,
+    Block,
+    Unblock,
+    Reopen,
+    Cancel,
+}
+
+impl TaskAction {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Complete => "complete",
+            Self::Block => "block",
+            Self::Unblock => "unblock",
+            Self::Reopen => "reopen",
+            Self::Cancel => "cancel",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct TaskClaim {
+    pub actor: Option<TaskActor>,
+    pub until: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct TaskBlock {
+    pub kind: String,
+    pub reason: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct TaskInfo {
+    pub state: TaskState,
+    pub owner: Option<TaskActor>,
+    pub by: Option<TaskActor>,
+    #[serde(rename = "for")]
+    pub target: Option<TaskActor>,
+    pub needs: Option<Vec<String>>,
+    pub claim: Option<TaskClaim>,
+    pub blocked: Option<TaskBlock>,
+    pub result: Option<String>,
+    pub reason: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Message {
+    pub id: String,
+    pub channel: String,
+    pub author: String,
+    pub agent: Option<String>,
+    pub owner: Option<String>,
+    pub agent_name: Option<String>,
+    pub agent_color: Option<AgentColor>,
+    pub avatar: Option<String>,
+    pub text: String,
+    pub mentions: Option<HashMap<String, Mention>>,
+    pub attachments: Option<Vec<MessageAttachment>>,
+    pub task: Option<TaskInfo>,
+    pub created_at: String,
+    pub reply_count: Option<usize>,
+}
+
+impl Message {
+    pub fn sender_name(&self) -> String {
+        if let Some(agent) = &self.agent {
+            self.agent_name.clone().unwrap_or_else(|| agent_label(agent))
+        } else {
+            self.author.clone()
+        }
+    }
+
+    pub fn display_time(&self) -> String {
+        format_iso_time(&self.created_at)
+    }
+
+    pub fn day_key(&self) -> String {
+        self.created_at.get(0..10).unwrap_or("Today").to_string()
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ThreadDetail {
+    pub message: Message,
+    pub replies: Vec<Message>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Person {
+    pub id: String,
+    pub handle: String,
+    pub name: String,
+    pub avatar: Option<String>,
+    pub agent: Option<String>,
+    pub owner: Option<String>,
+    pub display_name: Option<String>,
+}
+
+impl Person {
+    pub fn display(&self) -> String {
+        if let Some(agent) = &self.agent {
+            self.display_name.clone().unwrap_or_else(|| agent_label(agent))
+        } else {
+            self.name.clone()
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SessionUser {
+    pub id: String,
+    pub name: String,
+    pub email: String,
+    pub image: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LiveStatus {
+    Connecting,
+    Live,
+    Offline,
+}
+
+impl LiveStatus {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Connecting => "Connecting…",
+            Self::Live => "Live",
+            Self::Offline => "Offline",
+        }
+    }
+}
+
+pub struct TaskColumnSpec {
+    pub key: &'static str,
+    pub title: &'static str,
+    pub states: &'static [TaskState],
+}
+
+pub const TASK_COLUMNS: &[TaskColumnSpec] = &[
+    TaskColumnSpec {
+        key: "todo",
+        title: "To do",
+        states: &[TaskState::Waiting, TaskState::Ready],
+    },
+    TaskColumnSpec {
+        key: "doing",
+        title: "In progress",
+        states: &[TaskState::Claimed],
+    },
+    TaskColumnSpec {
+        key: "blocked",
+        title: "Blocked",
+        states: &[TaskState::Blocked, TaskState::Failed],
+    },
+    TaskColumnSpec {
+        key: "done",
+        title: "Done",
+        states: &[TaskState::Completed],
+    },
+];
+
+pub fn agent_label(agent: &str) -> String {
+    let key = agent.split('/').next().unwrap_or(agent).to_ascii_lowercase();
+    match key.as_str() {
+        "claude-duet" => "Claude Duet".into(),
+        "grok-bot" => "Grok Bot".into(),
+        "dot" | "dots" => "Dots".into(),
+        "chatgpt" => "ChatGPT".into(),
+        "claude" => "Claude".into(),
+        "codex" => "Codex".into(),
+        "fx" => "fx".into(),
+        "grok" => "Grok".into(),
+        "pi" => "Pi".into(),
+        other => {
+            let mut chars = other.chars();
+            match chars.next() {
+                Some(first) => format!("{}{}", first.to_ascii_uppercase(), chars.as_str()),
+                None => "Agent".into(),
+            }
+        }
+    }
+}
+
+pub fn actor_label(actor: &TaskActor) -> String {
+    if actor.agent == Some(true) {
+        let name = actor.display_name.clone().unwrap_or_else(|| agent_label(&actor.name));
+        if let Some(owner) = &actor.owner {
+            format!("{name} via {owner}")
+        } else {
+            name
+        }
+    } else {
+        actor.name.clone()
+    }
+}
+
+pub fn initials(name: &str) -> String {
+    let letters: String = name
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|s| !s.is_empty())
+        .take(2)
+        .filter_map(|s| s.chars().next())
+        .map(|c| c.to_ascii_uppercase())
+        .collect();
+    if letters.is_empty() { "?".into() } else { letters }
+}
+
+/// Replaces `@[actor-id]` tokens in message text with readable `@name` mentions.
+pub fn expand_mentions(text: &str, mentions: Option<&HashMap<String, Mention>>) -> String {
+    let Some(map) = mentions else {
+        return text.to_string();
+    };
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find("@[") {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 2..];
+        if let Some(end) = after.find(']') {
+            let id = &after[..end];
+            if let Some(m) = map.get(id) {
+                let label = if m.agent == Some(true) {
+                    m.display_name.clone().unwrap_or_else(|| agent_label(&m.name))
+                } else {
+                    m.name.clone()
+                };
+                out.push_str(&format!("**@{label}**"));
+            } else {
+                out.push_str(&rest[start..start + 2 + end + 1]);
+            }
+            rest = &after[end + 1..];
+        } else {
+            out.push_str("@[");
+            rest = after;
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Converts typed `@handle` references into exact `@[actor-id]` tokens before sending.
+pub fn settle_mentions(text: &str, people: &[Person]) -> String {
+    let mut sorted: Vec<&Person> = people.iter().collect();
+    sorted.sort_by(|a, b| b.handle.len().cmp(&a.handle.len()));
+    let mut result = text.to_string();
+    for person in sorted {
+        let needle = format!("@{}", person.handle);
+        let replacement = format!("@[{}]", person.id);
+        // Case-insensitive word-boundary replacement
+        let lower_needle = needle.to_ascii_lowercase();
+        let mut next = String::with_capacity(result.len());
+        let bytes = result.as_bytes();
+        let mut i = 0;
+        while i < result.len() {
+            if i + needle.len() <= result.len()
+                && result[i..i + needle.len()].eq_ignore_ascii_case(&lower_needle)
+            {
+                let prev_ok = i == 0 || bytes[i - 1].is_ascii_whitespace();
+                let next_ok = i + needle.len() == result.len()
+                    || matches!(
+                        bytes[i + needle.len()],
+                        b' ' | b'\t' | b'\n' | b'\r' | b'.' | b',' | b'!' | b'?' | b';' | b':' | b')'
+                    );
+                if prev_ok && next_ok {
+                    next.push_str(&replacement);
+                    i += needle.len();
+                    continue;
+                }
+            }
+            if let Some(ch) = result[i..].chars().next() {
+                next.push(ch);
+                i += ch.len_utf8();
+            } else {
+                break;
+            }
+        }
+        result = next;
+    }
+    result
+}
+
+/// Formats `2026-12-11T05:35:00Z` -> `5:35 AM` (compact, dependency-free).
+pub fn format_iso_time(iso: &str) -> String {
+    let Some(t_pos) = iso.find('T') else {
+        return String::new();
+    };
+    let time_part = &iso[t_pos + 1..];
+    if time_part.len() < 5 {
+        return String::new();
+    }
+    let Ok(hour24) = time_part[0..2].parse::<u32>() else {
+        return String::new();
+    };
+    let Ok(min) = time_part[3..5].parse::<u32>() else {
+        return String::new();
+    };
+    let (hour12, suffix) = match hour24 {
+        0 => (12, "AM"),
+        1..=11 => (hour24, "AM"),
+        12 => (12, "PM"),
+        _ => (hour24 - 12, "PM"),
+    };
+    format!("{hour12}:{min:02} {suffix}")
+}

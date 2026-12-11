@@ -66,6 +66,7 @@ import {
 	type ReactNode,
 	type Ref,
 	useEffect,
+	useId,
 	useMemo,
 	useState,
 } from "react";
@@ -153,6 +154,7 @@ export function TasksView({
 	// Where a dragged card sits until the board confirms the move (optimistic).
 	const [moved, setMoved] = useState<Record<string, ColumnKey>>({});
 	const [dragging, setDragging] = useState<Message | null>(null);
+	const dndId = useId();
 	const [dragWidth, setDragWidth] = useState<number>();
 	const [blocking, setBlocking] = useState<Message | null>(null);
 	const [reason, setReason] = useState("");
@@ -246,6 +248,8 @@ export function TasksView({
 				</Empty>
 			) : (
 				<DndContext
+					// A stable id, so dnd-kit's accessibility ids match between server and client.
+					id={dndId}
 					sensors={sensors}
 					onDragStart={(event) => {
 						setDragging(tasks.find((t) => t.id === event.active.id) ?? null);
@@ -254,7 +258,7 @@ export function TasksView({
 					onDragCancel={() => setDragging(null)}
 					onDragEnd={onDragEnd}
 				>
-					<div className="flex min-h-0 flex-1 gap-3 overflow-x-auto px-4 pb-4">
+					<div className="flex min-h-0 flex-1 snap-x snap-mandatory scroll-px-4 gap-3 overflow-x-auto px-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:snap-none">
 						{columns.map((column) => (
 							<Column
 								key={column.key}
@@ -377,7 +381,9 @@ export function TasksToolbar({
 			<DropdownMenu>
 				<DropdownMenuTrigger render={<Button variant="outline" size="sm" />}>
 					<Hash data-icon="inline-start" />
-					{channel || "All channels"}
+					<span className="max-w-28 truncate sm:max-w-none">
+						{channel || "All channels"}
+					</span>
 					<ChevronDown data-icon="inline-end" />
 				</DropdownMenuTrigger>
 				<DropdownMenuContent align="end">
@@ -398,9 +404,9 @@ export function TasksToolbar({
 					</DropdownMenuGroup>
 				</DropdownMenuContent>
 			</DropdownMenu>
-			<Button size="sm" onClick={() => setCreating(true)}>
+			<Button size="sm" onClick={() => setCreating(true)} aria-label="New task">
 				<Plus data-icon="inline-start" />
-				New task
+				<span className="max-sm:hidden">New task</span>
 			</Button>
 			<NewTaskDialog
 				open={creating}
@@ -430,7 +436,8 @@ function Column({
 			aria-label={title}
 			// Share the width evenly, but never narrower than 16rem: past that the board scrolls.
 			className={cn(
-				"bg-muted/50 flex min-h-0 min-w-64 flex-1 flex-col rounded-2xl ring-2 ring-transparent transition-colors ring-inset",
+				// On phones each column is most of the screen and snaps into place as you swipe.
+				"bg-muted/50 flex min-h-0 min-w-[85%] flex-1 snap-start flex-col rounded-2xl ring-2 ring-transparent transition-colors ring-inset sm:min-w-64",
 				dropState === "valid" && "ring-sidebar-primary/30",
 				dropState === "valid" &&
 					isOver &&

@@ -139,7 +139,7 @@ export function Composer({
 	return (
 		<form
 			onSubmit={submit}
-			className="relative flex flex-col gap-1.5 px-3 pb-3"
+			className="relative flex flex-col gap-1.5 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]"
 		>
 			{mentions.open && (
 				<MentionSuggestions

@@ -80,8 +80,22 @@ export function MessageRow({
 
 	return (
 		<Message
+			// Touch screens can't hover for the Reply button, so a tap on the message opens its
+			// thread (taps on links, buttons, and mentions still do their own thing).
+			onClick={(event) => {
+				if (!onOpenThread || !window.matchMedia("(pointer: coarse)").matches)
+					return;
+				if (
+					(event.target as HTMLElement).closest(
+						"a, button, input, textarea, [role=button]",
+					)
+				)
+					return;
+				if (window.getSelection()?.toString()) return;
+				onOpenThread();
+			}}
 			className={cn(
-				"group/row hover:bg-muted/50 gap-3 rounded-2xl px-3 py-1.5 transition-colors",
+				"group/row hover:bg-muted/50 pointer-coarse:active:bg-muted/60 gap-3 rounded-2xl px-3 py-1.5 transition-colors",
 				!compact && "mt-2",
 				active && "bg-muted hover:bg-muted",
 			)}
@@ -159,7 +173,7 @@ export function MessageRow({
 				)}
 			</MessageContent>
 			{((onOpenThread && replies === 0) || onMakeTask) && (
-				<div className="absolute top-1.5 right-3 flex gap-1 opacity-0 group-focus-within/row:opacity-100 group-hover/row:opacity-100">
+				<div className="absolute top-1.5 right-3 flex gap-1 opacity-0 group-focus-within/row:opacity-100 group-hover/row:opacity-100 pointer-coarse:hidden">
 					{onMakeTask && (
 						<Button variant="secondary" size="xs" onClick={onMakeTask}>
 							<ListTodo data-icon="inline-start" />

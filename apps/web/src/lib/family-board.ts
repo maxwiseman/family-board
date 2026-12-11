@@ -697,8 +697,14 @@ export function api(
 ) {
 	return async (request: Request): Promise<Response> => {
 		try {
+			// The origin check stops other sites riding on browser cookies. Native apps send a
+			// bearer token and no cookies, which no other site can forge, so they skip it.
+			const nativeClient =
+				/^Bearer\s+\S+/i.test(request.headers.get("authorization") ?? "") &&
+				!request.headers.get("cookie");
 			if (
 				request.method !== "GET" &&
+				!nativeClient &&
 				!allowedOrigins(ENV.BETTER_AUTH_URL).includes(
 					request.headers.get("origin") ?? "",
 				)

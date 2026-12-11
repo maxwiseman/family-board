@@ -60,3 +60,25 @@ temp
 # Production family enrollment code
 .family-invite
 .env*
+
+# Rust / Cargo (desktop app)
+**/target/
+**/*.rs.bk
+*.pdb
+
+# Xcode / Swift / iOS
+**/xcuserdata/
+*.xcuserstate
+*.xcuserdatad
+*.xcscmblueprint
+*.xccheckout
+*.moved-aside
+DerivedData/
+*.hmap
+*.ipa
+*.dSYM
+*.dSYM.zip
+.build/
+.swiftpm/
+**/project.xcworkspace/xcshareddata/IDEWorkspaceChecks.plist
+**/project.xcworkspace/xcshareddata/swiftpm/

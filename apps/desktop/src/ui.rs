@@ -1,0 +1,2341 @@
+use rune::{
+    Color, Cursor, Cx, El, Key, KeyEvent, PayloadHoverPhase, ScrollSpec, SystemMaterial, TextEdit,
+    TextStyle, Tx, auto_grow, col, el, icon, row, secret_input, text, text_input,
+};
+use rune_kit::{Kit, Markdown};
+
+use crate::avatars::agent_logo_pixels;
+use crate::models::{
+    LiveStatus, Message, Person, TASK_COLUMNS, TaskAction, TaskState, actor_label, agent_label,
+    expand_mentions, initials,
+};
+use crate::state::{ActiveModal, AppState, AuthPhase, MainView, SettingsTab};
+use crate::theme::{
+    ARROW_UP, BoardTheme, CHECK, HAND, HASH, HOUSE, LIST_TODO, MESSAGE_SQUARE, PAPERCLIP, PLUS,
+    REFRESH, REPLY, SEARCH, SETTINGS, SPARKLES, X_ICON,
+};
+
+pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
+    let dark = cx.system_dark();
+    let th = BoardTheme::new(dark);
+    let kit = Kit::neutral(dark);
+
+    let root = match &s.auth {
+        AuthPhase::Restoring => col()
+            .key("restoring-root")
+            .w_full()
+            .h_full()
+            .center()
+            .gap(12.0)
+            .fill(th.sidebar)
+            .window_drag()
+            .child(brand_mark(&th, 44.0))
+            .child(
+                text("Connecting to Family Board…")
+                    .font(kit.ty.ui)
+                    .color(th.muted_fg),
+            ),
+        AuthPhase::SignedOut => sign_in_view(s, &th, &kit),
+        AuthPhase::SignedIn(_) => workspace_view(s, cx, &th, &kit),
+    };
+
+    if s.modal != ActiveModal::None {
+        el().key("app-shell")
+            .w_full()
+            .h_full()
+            .child(root)
+            .child(modal_overlay(s, &th, &kit))
+    } else {
+        el().key("app-shell").w_full().h_full().child(root)
+    }
+}
+
+fn brand_mark(th: &BoardTheme, size: f32) -> El {
+    let radius = (size * 0.26).round();
+    let ico = (size * 0.52).round();
+    el().size(size, size)
+        .radius(radius)
+        .center()
+        .fill(th.primary)
+        .child(icon(&HOUSE, ico).color(th.primary_fg))
+}
+
+// MARK: - Sign-in screen
+
+fn sign_in_view(s: &AppState, th: &BoardTheme, kit: &Kit) -> El {
+    let text_field = |key: &'static str,
+                      label: &'static str,
+                      edit: &TextEdit,
+                      placeholder: &'static str,
+                      accessor: fn(&mut AppState) -> &mut TextEdit| {
+        col()
+            .key(format!("field-{key}"))
+            .w_full()
+            .gap(6.0)
+            .child(text(label).font(kit.ty.small_medium).color(th.foreground))
+            .child(
+                row()
+                    .w_full()
+                    .h(38.0)
+                    .px(12.0)
+                    .center_y()
+                    .radius(10.0)
+                    .fill(th.background)
+                    .border(1.0, th.input_border)
+                    .no_window_drag()
+                    .child(
+                        text_input(edit, kit.ty.ui)
+                            .key(key)
+                            .label(label)
+                            .placeholder(placeholder, th.muted_fg)
+                            .color(th.foreground)
+                            .grow(1.0)
+                            .on_edit(accessor)
+                            .on_submit(|s: &mut AppState, _| s.submit_sign_in()),
+                    ),
+            )
+    };
+
+    let password_field = col()
+        .key("field-signin-password")
+        .w_full()
+        .gap(6.0)
+        .child(text("Password").font(kit.ty.small_medium).color(th.foreground))
+        .child(
+            row()
+                .w_full()
+                .h(38.0)
+                .px(12.0)
+                .center_y()
+                .radius(10.0)
+                .fill(th.background)
+                .border(1.0, th.input_border)
+                .no_window_drag()
+                .child(
+                    secret_input(&s.password_edit, kit.ty.ui)
+                        .key("signin-password")
+                        .label("Password")
+                        .placeholder("••••••••", th.muted_fg)
+                        .color(th.foreground)
+                        .grow(1.0)
+                        .on_secret_edit(|s: &mut AppState| &mut s.password_edit)
+                        .on_submit(|s: &mut AppState, _| s.submit_sign_in()),
+                ),
+        );
+
+    let mut card = col()
+        .key("signin-card")
+        .w(380.0)
+        .padding(28.0)
+        .gap(16.0)
+        .radius(16.0)
+        .fill(th.card)
+        .border(1.0, th.border)
+        .no_window_drag()
+        .child(
+            col()
+                .w_full()
+                .items_center()
+                .gap(10.0)
+                .pb(4.0)
+                .child(brand_mark(th, 48.0))
+                .child(
+                    text("Family Board")
+                        .font(TextStyle::new(22.0, 700.0))
+                        .color(th.foreground),
+                )
+                .child(
+                    text("Sign in to your family's board")
+                        .font(kit.ty.ui)
+                        .color(th.muted_fg),
+                ),
+        )
+        .child(text_field(
+            "signin-email",
+            "Email",
+            &s.email_edit,
+            "you@example.com",
+            |s| &mut s.email_edit,
+        ))
+        .child(password_field)
+        .child(text_field(
+            "signin-server",
+            "Server URL",
+            &s.server_edit,
+            "http://localhost:3000",
+            |s| &mut s.server_edit,
+        ));
+
+    if let Some(err) = &s.auth_error {
+        card = card.child(
+            el().key("signin-error")
+                .w_full()
+                .px(12.0)
+                .py(8.0)
+                .radius(8.0)
+                .fill(th.destructive_bg)
+                .child(text(err.clone()).font(kit.ty.small).color(th.destructive).wrap()),
+        );
+    }
+
+    let can_submit = !s.email_edit.text.trim().is_empty()
+        && !s.password_edit.is_empty()
+        && !s.auth_busy;
+
+    let sign_in_btn = el()
+        .key("signin-submit")
+        .w_full()
+        .h(38.0)
+        .center()
+        .radius(10.0)
+        .fill(if can_submit { th.primary } else { th.muted })
+        .cursor(if can_submit { Cursor::Pointer } else { Cursor::Default })
+        .child(
+            text(if s.auth_busy { "Signing in…" } else { "Sign in" })
+                .font(kit.ty.ui_medium)
+                .color(if can_submit { th.primary_fg } else { th.muted_fg }),
+        )
+        .on_press(|s: &mut AppState| s.submit_sign_in());
+
+    let mock_btn = el()
+        .key("signin-mock")
+        .w_full()
+        .h(34.0)
+        .center()
+        .radius(10.0)
+        .fill(th.background)
+        .hover(th.hover)
+        .border(1.0, th.border)
+        .cursor(Cursor::Pointer)
+        .child(
+            text("Preview with sample data")
+                .font(kit.ty.small_medium)
+                .color(th.muted_fg),
+        )
+        .on_press(|s: &mut AppState| s.load_mock_data());
+
+    col()
+        .key("signin-root")
+        .w_full()
+        .h_full()
+        .center()
+        .fill(th.sidebar)
+        .window_drag()
+        .child(card.child(sign_in_btn).child(mock_btn))
+}
+
+// MARK: - Signed-in Workspace
+
+fn workspace_view(s: &AppState, cx: &Cx<AppState>, th: &BoardTheme, kit: &Kit) -> El {
+    // `cx.titlebar_inset()` is > 0 when macOS traffic lights are visible (0 in fullscreen).
+    let has_traffic_lights = cx.titlebar_inset() > 0.0;
+
+    let main_panel = match s.view {
+        MainView::Board => board_panel(s, th, kit),
+        MainView::Tasks => tasks_panel(s, th, kit),
+        MainView::Settings => settings_panel(s, th, kit),
+    };
+
+    let mut content_row = row()
+        .key("content-row")
+        .grow(1.0)
+        .h_full()
+        .min_w(0.0)
+        .gap(8.0)
+        .child(main_panel);
+
+    if s.view != MainView::Settings {
+        if let Some(tid) = &s.selected_thread {
+            content_row = content_row.child(thread_panel(s, tid, th, kit));
+        }
+    }
+
+    row()
+        .key("workspace-root")
+        .w_full()
+        .h_full()
+        .system_material(SystemMaterial::Sidebar)
+        .padding(8.0)
+        .gap(8.0)
+        .child(sidebar_view(s, has_traffic_lights, th, kit))
+        .child(content_row)
+}
+
+// MARK: - Left Sidebar
+
+fn sidebar_view(s: &AppState, has_traffic_lights: bool, th: &BoardTheme, kit: &Kit) -> El {
+    let live_color = match s.live_status {
+        LiveStatus::Live => th.success,
+        LiveStatus::Connecting => th.warning,
+        LiveStatus::Offline => th.muted_fg,
+    };
+
+    // Traffic lights sit at (16, 18) with height 12 (bottom at 30pt).
+    // Root has 8pt top padding; 40pt drag band puts Family Board at 48pt (18pt above & 18pt below lights).
+    // All sidebar icons/labels sit at 8pt inside the sidebar (8 + 8 = 16pt, aligned with the red light).
+    let traffic_light_drag_band = el()
+        .key("sidebar-drag-band")
+        .w_full()
+        .h(if has_traffic_lights { 40.0 } else { 4.0 })
+        .window_drag();
+
+    let header = row()
+        .key("sidebar-brand")
+        .w_full()
+        .px(8.0)
+        .pb(6.0)
+        .gap(10.0)
+        .center_y()
+        .window_drag()
+        .child(brand_mark(th, 32.0))
+        .child(
+            col()
+                .key("sidebar-brand-text")
+                .grow(1.0)
+                .min_w(0.0)
+                .gap(1.0)
+                .child(
+                    text("Family Board")
+                        .font(kit.ty.ui_medium)
+                        .color(th.sidebar_fg)
+                        .truncate(),
+                )
+                .child(
+                    row()
+                        .key("sidebar-live-row")
+                        .gap(5.0)
+                        .center_y()
+                        .child(el().key("sidebar-live-dot").size(6.0, 6.0).radius(3.0).fill(live_color))
+                        .child(
+                            text(s.live_status.label())
+                                .font(kit.ty.small)
+                                .color(th.muted_fg),
+                        ),
+                ),
+        );
+
+    let channels_heading = row()
+        .key("sidebar-channels-heading")
+        .w_full()
+        .px(8.0)
+        .pt(12.0)
+        .pb(4.0)
+        .center_y()
+        .justify_between()
+        .child(
+            text("Channels")
+                .font(kit.ty.small_medium)
+                .color(th.muted_fg),
+        )
+        .child(
+            el().key("new-channel-btn")
+                .size(22.0, 22.0)
+                .radius(6.0)
+                .center()
+                .hover(th.sidebar_hover)
+                .cursor(Cursor::Pointer)
+                .child(icon(&PLUS, 14.0).color(th.muted_fg))
+                .on_press(|s: &mut AppState, tx: &mut Tx| {
+                    tx.instant();
+                    s.modal = ActiveModal::NewChannel;
+                    s.modal_input = TextEdit::new("");
+                    s.modal_input.focused = true;
+                }),
+        );
+
+    let mut channel_list = col().key("sidebar-channels").w_full().gap(2.0);
+    for ch in &s.channels {
+        let active = s.view == MainView::Board && s.active_channel == ch.path;
+        let path = ch.path.clone();
+        let row_el = row()
+            .key(format!("ch-{}", ch.path))
+            .w_full()
+            .h(32.0)
+            .px(8.0)
+            .gap(8.0)
+            .center_y()
+            .radius(8.0)
+            .fill(if active { th.sidebar_accent } else { Color::TRANSPARENT })
+            .hover(if active { th.sidebar_accent } else { th.sidebar_hover })
+            .cursor(Cursor::Pointer)
+            .no_window_drag()
+            .child(
+                icon(&HASH, 15.0).color(if active { th.sidebar_fg } else { th.muted_fg }),
+            )
+            .child(
+                text(ch.path.clone())
+                    .font(if active { kit.ty.ui_medium } else { kit.ty.ui })
+                    .color(if active { th.sidebar_fg } else { th.muted_fg })
+                    .truncate()
+                    .grow(1.0),
+            )
+            .on_press(move |s: &mut AppState, tx: &mut Tx| {
+                tx.instant();
+                s.select_channel(path.clone());
+            });
+        channel_list = channel_list.child(row_el);
+    }
+
+    let open_tasks = s.open_task_count();
+    let tasks_active = s.view == MainView::Tasks;
+    let mut tasks_row = row()
+        .key("nav-tasks")
+        .w_full()
+        .h(32.0)
+        .px(8.0)
+        .gap(8.0)
+        .center_y()
+        .radius(8.0)
+        .fill(if tasks_active { th.sidebar_accent } else { Color::TRANSPARENT })
+        .hover(if tasks_active { th.sidebar_accent } else { th.sidebar_hover })
+        .cursor(Cursor::Pointer)
+        .no_window_drag()
+        .child(
+            icon(&LIST_TODO, 15.0).color(if tasks_active { th.sidebar_fg } else { th.muted_fg }),
+        )
+        .child(
+            text("Tasks")
+                .font(if tasks_active { kit.ty.ui_medium } else { kit.ty.ui })
+                .color(if tasks_active { th.sidebar_fg } else { th.muted_fg })
+                .grow(1.0),
+        )
+        .on_press(|s: &mut AppState, tx: &mut Tx| {
+            tx.instant();
+            s.view = MainView::Tasks;
+            s.selected_thread = None;
+            s.fetch_tasks();
+        });
+    if open_tasks > 0 {
+        tasks_row = tasks_row.child(
+            el().key("tasks-badge")
+                .px(6.0)
+                .py(1.0)
+                .radius(999.0)
+                .fill(th.sidebar_accent)
+                .child(
+                    text(open_tasks.to_string())
+                        .font(kit.ty.small_medium)
+                        .color(th.sidebar_fg),
+                ),
+        );
+    }
+
+    let user_name = s
+        .user
+        .as_ref()
+        .map(|u| u.name.clone())
+        .unwrap_or_else(|| "Member".into());
+    let user_email = s
+        .user
+        .as_ref()
+        .map(|u| u.email.clone())
+        .unwrap_or_default();
+
+    let footer = row()
+        .key("sidebar-footer")
+        .w_full()
+        .px(8.0)
+        .py(8.0)
+        .gap(8.0)
+        .center_y()
+        .radius(10.0)
+        .hover(th.sidebar_hover)
+        .child(
+            el().key("sidebar-user-avatar")
+                .size(30.0, 30.0)
+                .radius(15.0)
+                .center()
+                .fill(th.sidebar_accent)
+                .border(1.0, th.border)
+                .child(
+                    text(initials(&user_name))
+                        .font(kit.ty.small_medium)
+                        .color(th.sidebar_fg),
+                ),
+        )
+        .child(
+            col()
+                .key("sidebar-user-info")
+                .grow(1.0)
+                .min_w(0.0)
+                .gap(1.0)
+                .child(
+                    text(user_name)
+                        .font(kit.ty.small_medium)
+                        .color(th.sidebar_fg)
+                        .truncate(),
+                )
+                .child(
+                    text(user_email)
+                        .font(TextStyle::new(11.0, 400.0))
+                        .color(th.muted_fg)
+                        .truncate(),
+                ),
+        )
+        .child(
+            el().key("nav-settings")
+                .size(28.0, 28.0)
+                .radius(6.0)
+                .center()
+                .fill(if s.view == MainView::Settings {
+                    th.sidebar_accent
+                } else {
+                    Color::TRANSPARENT
+                })
+                .hover(th.sidebar_hover)
+                .cursor(Cursor::Pointer)
+                .child(icon(&SETTINGS, 16.0).color(th.muted_fg))
+                .on_press(|s: &mut AppState, tx: &mut Tx| {
+                    tx.instant();
+                    s.view = MainView::Settings;
+                    s.selected_thread = None;
+                }),
+        );
+
+    col()
+        .key("sidebar")
+        .w(232.0)
+        .h_full()
+        .gap(2.0)
+        .child(traffic_light_drag_band)
+        .child(header)
+        .child(channels_heading)
+        .child(
+            col()
+                .key("sidebar-scroll")
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .gap(12.0)
+                .window_drag()
+                .scroll(ScrollSpec { stick_bottom: false })
+                .child(channel_list)
+                .child(
+                    col()
+                        .key("sidebar-work")
+                        .w_full()
+                        .gap(4.0)
+                        .child(
+                            el().key("sidebar-work-heading").px(8.0).child(
+                                text("Work")
+                                    .font(kit.ty.small_medium)
+                                    .color(th.muted_fg),
+                            ),
+                        )
+                        .child(tasks_row),
+                ),
+        )
+        .child(footer)
+}
+
+// MARK: - Panel Container Helper
+
+fn panel_shell(key: &'static str, th: &BoardTheme) -> El {
+    col()
+        .key(key)
+        .h_full()
+        .min_h(0.0)
+        .min_w(0.0)
+        .radius(16.0)
+        .fill(th.background)
+        .border(1.0, th.border)
+        .clip_rounded(16.0)
+}
+
+fn header_pill(th: &BoardTheme, _kit: &Kit, prefix_hash: bool, title: &str) -> El {
+    let mut pill = row()
+        .h(32.0)
+        .px(13.0)
+        .gap(5.0)
+        .center_y()
+        .radius(999.0)
+        .fill(th.muted);
+    if prefix_hash {
+        pill = pill.child(icon(&HASH, 15.0).color(th.muted_fg));
+    }
+    pill.child(
+        text(title.to_string())
+            .font(TextStyle::new(14.5, 600.0))
+            .color(th.foreground),
+    )
+}
+
+// MARK: - Channel Board Panel
+
+fn board_panel(s: &AppState, th: &BoardTheme, kit: &Kit) -> El {
+    let search_box = row()
+        .key("search-box")
+        .w(200.0)
+        .h(32.0)
+        .px(10.0)
+        .gap(6.0)
+        .center_y()
+        .radius(999.0)
+        .fill(th.muted_soft)
+        .border(1.0, th.border)
+        .no_window_drag()
+        .child(icon(&SEARCH, 14.0).color(th.muted_fg))
+        .child(
+            text_input(&s.search_edit, kit.ty.small)
+                .key("channel-search")
+                .label("Search")
+                .placeholder("Search", th.muted_fg)
+                .color(th.foreground)
+                .grow(1.0)
+                .on_edit(|s: &mut AppState| &mut s.search_edit),
+        );
+
+    let refresh_btn = el()
+        .key("board-refresh")
+        .size(32.0, 32.0)
+        .radius(8.0)
+        .center()
+        .hover(th.hover)
+        .cursor(Cursor::Pointer)
+        .no_window_drag()
+        .child(icon(&REFRESH, 15.0).color(th.muted_fg))
+        .on_press(|s: &mut AppState| s.refresh_all());
+
+    let header = col()
+        .key("board-header")
+        .w_full()
+        .child(
+            row()
+                .w_full()
+                .h(52.0)
+                .px(16.0)
+                .center_y()
+                .justify_between()
+                .window_drag()
+                .child(header_pill(th, kit, true, &s.active_channel))
+                .child(row().gap(6.0).center_y().child(search_box).child(refresh_btn)),
+        )
+        .child(el().w_full().h(1.0).fill(th.border));
+
+    let needle = s.search_edit.text.trim().to_ascii_lowercase();
+    let empty_vec = Vec::new();
+    let all_messages = s.feeds.get(&s.active_channel).unwrap_or(&empty_vec);
+    let visible: Vec<&Message> = all_messages
+        .iter()
+        .filter(|m| {
+            needle.is_empty()
+                || m.text.to_ascii_lowercase().contains(&needle)
+                || m.author.to_ascii_lowercase().contains(&needle)
+                || m.sender_name().to_ascii_lowercase().contains(&needle)
+        })
+        .collect();
+
+    // Extra bottom padding (84pt) lets the last message scroll clear above the floating composer,
+    // while messages disappear smoothly behind the composer as you scroll up.
+    let mut feed_col = col()
+        .key(format!("feed-content-{}", s.active_channel))
+        .w_full()
+        .px(16.0)
+        .pt(20.0)
+        .pb(84.0)
+        .gap(2.0);
+
+    feed_col = feed_col.child(
+        col()
+            .key(format!("intro-{}", s.active_channel))
+            .w_full()
+            .px(10.0)
+            .pb(16.0)
+            .gap(4.0)
+            .child(
+                text(format!("#{}", s.active_channel))
+                    .font(TextStyle::new(22.0, 700.0))
+                    .color(th.foreground),
+            )
+            .child(
+                text(format!(
+                    "This is the very beginning of the #{} channel.",
+                    s.active_channel
+                ))
+                .font(kit.ty.ui)
+                .color(th.muted_fg),
+            ),
+    );
+
+    let mut last_day: Option<String> = None;
+    let mut prev_msg: Option<&Message> = None;
+
+    for msg in &visible {
+        let day = msg.day_key();
+        if last_day.as_deref() != Some(day.as_str()) {
+            let label = if day == "2026-12-11" {
+                "Today".to_string()
+            } else if day == "2026-12-10" {
+                "Yesterday".to_string()
+            } else {
+                day.clone()
+            };
+            feed_col = feed_col.child(day_divider(&day, &label, th, kit));
+            last_day = Some(day);
+            prev_msg = None;
+        }
+        let compact = prev_msg.is_some_and(|p| {
+            p.author == msg.author
+                && p.reply_count.unwrap_or(0) == 0
+                && p.task.is_none()
+                && msg.task.is_none()
+        });
+        let active = s.selected_thread.as_deref() == Some(msg.id.as_str());
+        let hovered = s.hovered_message.as_deref() == Some(msg.id.as_str());
+        feed_col = feed_col.child(message_row(msg, compact, active, hovered, true, th, kit));
+        prev_msg = Some(msg);
+    }
+
+    if visible.is_empty() && !needle.is_empty() {
+        feed_col = feed_col.child(
+            col()
+                .key("search-empty")
+                .w_full()
+                .py(40.0)
+                .center()
+                .gap(4.0)
+                .child(
+                    text("No matching messages")
+                        .font(kit.ty.ui_medium)
+                        .color(th.foreground),
+                )
+                .child(
+                    text("Try a different search term.")
+                        .font(kit.ty.small)
+                        .color(th.muted_fg),
+                ),
+        );
+    }
+
+    let scroll_area = col()
+        .key(format!("feed-scroll-{}", s.active_channel))
+        .w_full()
+        .h_full()
+        .scroll(ScrollSpec::stick_bottom())
+        .child(feed_col);
+
+    let mentions = s.mention_suggestions(&s.channel_composer.text);
+    let floating_composer = col()
+        .key("channel-composer-overlay")
+        .absolute(0.0, 0.0)
+        .w_full()
+        .h_full()
+        .justify_end()
+        .child(composer_view(
+            "channel-composer",
+            &format!("Message #{}", s.active_channel),
+            &s.channel_composer,
+            s.sending,
+            s.send_error.as_deref(),
+            &mentions,
+            s.mention_highlight,
+            false,
+            |s| &mut s.channel_composer,
+            |s| s.send_channel_message(),
+            th,
+            kit,
+        ));
+
+    let body_stack = el()
+        .key("board-body-stack")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .child(scroll_area)
+        .child(floating_composer);
+
+    panel_shell("panel-board", th)
+        .grow(1.0)
+        .child(header)
+        .child(body_stack)
+}
+
+fn day_divider(day_key: &str, label: &str, th: &BoardTheme, kit: &Kit) -> El {
+    row()
+        .key(format!("day-{day_key}"))
+        .w_full()
+        .py(10.0)
+        .px(10.0)
+        .gap(10.0)
+        .center_y()
+        .child(el().grow(1.0).h(1.0).fill(th.border))
+        .child(
+            el().px(10.0)
+                .py(2.0)
+                .radius(999.0)
+                .fill(th.muted_soft)
+                .child(
+                    text(label.to_string())
+                        .font(kit.ty.small_medium)
+                        .color(th.muted_fg),
+                ),
+        )
+        .child(el().grow(1.0).h(1.0).fill(th.border))
+}
+
+fn sender_avatar(msg: &Message, size: f32, th: &BoardTheme, _kit: &Kit) -> El {
+    let radius = size / 2.0;
+    if let Some(agent) = &msg.agent {
+        if let Some(pixels) = agent_logo_pixels(agent, msg.agent_name.as_deref()) {
+            return el()
+                .size(size, size)
+                .radius(radius)
+                .clip_rounded(radius)
+                .border(0.5, th.border)
+                .pixels(pixels);
+        }
+        let color = th.agent_color(agent, msg.agent_color);
+        return el()
+            .size(size, size)
+            .radius(radius)
+            .clip_rounded(radius)
+            .center()
+            .fill(th.muted)
+            .border(0.5, th.border)
+            .child(icon(&SPARKLES, size * 0.48).color(color));
+    }
+    let font_size = (size * 0.38).clamp(8.0, 14.0);
+    el().size(size, size)
+        .radius(radius)
+        .clip_rounded(radius)
+        .center()
+        .fill(th.muted)
+        .border(0.5, th.border)
+        .child(
+            text(initials(&msg.author))
+                .font(TextStyle::new(font_size, 600.0))
+                .color(th.muted_fg),
+        )
+}
+
+fn task_badge(state: TaskState, th: &BoardTheme) -> El {
+    let (bg, fg) = match state {
+        TaskState::Claimed => (th.primary, th.primary_fg),
+        TaskState::Blocked | TaskState::Failed => (th.destructive_bg, th.destructive),
+        TaskState::Completed => (th.success_bg, th.success),
+        TaskState::Waiting | TaskState::Ready | TaskState::Canceled => (th.muted, th.muted_fg),
+    };
+    el().px(7.0)
+        .py(2.0)
+        .radius(999.0)
+        .fill(bg)
+        .child(text(state.label()).font(TextStyle::new(11.0, 500.0)).color(fg))
+}
+
+fn message_row(
+    msg: &Message,
+    compact: bool,
+    active: bool,
+    hovered: bool,
+    allow_open_thread: bool,
+    th: &BoardTheme,
+    kit: &Kit,
+) -> El {
+    let mut content = col()
+        .key(format!("msg-content-{}", msg.id))
+        .grow(1.0)
+        .min_w(0.0)
+        .gap(3.0);
+
+    if !compact {
+        let name_color = msg
+            .agent
+            .as_deref()
+            .map(|a| th.agent_color(a, msg.agent_color))
+            .unwrap_or(th.foreground);
+        let mut meta = row().key(format!("msg-meta-{}", msg.id)).gap(6.0).center_y();
+        meta = meta.child(
+            text(msg.sender_name())
+                .font(kit.ty.ui_medium)
+                .color(name_color),
+        );
+        if let Some(owner) = &msg.owner {
+            meta = meta.child(
+                text(format!("via {owner}"))
+                    .font(kit.ty.small)
+                    .color(th.muted_fg),
+            );
+        }
+        let ts = msg.display_time();
+        if !ts.is_empty() {
+            meta = meta.child(text(ts).font(TextStyle::new(11.0, 400.0)).color(th.muted_fg));
+        }
+        if let Some(task) = &msg.task {
+            meta = meta.child(task_badge(task.state, th));
+        }
+        content = content.child(meta);
+    }
+
+    if !msg.text.is_empty() {
+        let rendered = expand_mentions(&msg.text, msg.mentions.as_ref());
+        content = content.child(
+            Markdown::new(&rendered)
+                .selectable(true)
+                .build(kit)
+                .key(format!("md-{}", msg.id)),
+        );
+    }
+
+    if allow_open_thread {
+        if let Some(replies) = msg.reply_count {
+            if replies > 0 {
+                let id = msg.id.clone();
+                let label = if replies == 1 {
+                    "1 reply".to_string()
+                } else {
+                    format!("{replies} replies")
+                };
+                content = content.child(
+                    el().key(format!("replies-{}", msg.id))
+                        .pt(2.0)
+                        .cursor(Cursor::Pointer)
+                        .child(
+                            text(label)
+                                .font(kit.ty.small_medium)
+                                .color(th.primary_bright),
+                        )
+                        .on_press(move |s: &mut AppState, tx: &mut Tx| {
+                            tx.instant();
+                            s.open_thread(id.clone());
+                        }),
+                );
+            }
+        }
+    }
+
+    let left_slot = if compact {
+        el().key(format!("msg-spacer-{}", msg.id)).w(34.0).h(1.0)
+    } else {
+        el().key(format!("msg-avatar-{}", msg.id))
+            .pt(2.0)
+            .child(sender_avatar(msg, 34.0, th, kit))
+    };
+
+    let base_row = row()
+        .key(format!("msg-inner-{}", msg.id))
+        .w_full()
+        .px(10.0)
+        .pt(if compact { 2.0 } else { 8.0 })
+        .pb(4.0)
+        .gap(12.0)
+        .radius(12.0)
+        .fill(if active {
+            th.muted_soft
+        } else if hovered {
+            th.hover
+        } else {
+            Color::TRANSPARENT
+        })
+        .child(left_slot)
+        .child(content);
+
+    let mut wrapper = el()
+        .key(format!("msg-{}", msg.id))
+        .w_full()
+        .child(base_row);
+
+    if allow_open_thread {
+        let hover_id = msg.id.clone();
+        wrapper = wrapper.on_hover_change(move |s: &mut AppState, is_over, tx: &mut Tx| {
+            tx.instant();
+            if is_over {
+                s.hovered_message = Some(hover_id.clone());
+            } else if s.hovered_message.as_deref() == Some(hover_id.as_str()) {
+                s.hovered_message = None;
+            }
+        });
+
+        if hovered {
+            let reply_id = msg.id.clone();
+            let mut action_bar = row()
+                .key(format!("msg-actions-{}", msg.id))
+                .padding(3.0)
+                .gap(2.0)
+                .center_y()
+                .radius(9.0)
+                .fill(th.card)
+                .border(1.0, th.border)
+                .shadow(4.0, 12.0, Color { r: 0.0, g: 0.0, b: 0.0, a: if th.dark { 0.4 } else { 0.12 } })
+                .child(
+                    el().key(format!("msg-reply-btn-{}", msg.id))
+                        .size(26.0, 26.0)
+                        .radius(6.0)
+                        .center()
+                        .hover(th.hover)
+                        .cursor(Cursor::Pointer)
+                        .child(icon(&REPLY, 15.0).color(th.foreground))
+                        .on_press(move |s: &mut AppState, tx: &mut Tx| {
+                            tx.instant();
+                            s.open_thread(reply_id.clone());
+                        }),
+                );
+
+            if msg.task.is_none() {
+                let task_id = msg.id.clone();
+                let task_ch = msg.channel.clone();
+                action_bar = action_bar.child(
+                    el().key(format!("msg-task-btn-{}", msg.id))
+                        .size(26.0, 26.0)
+                        .radius(6.0)
+                        .center()
+                        .hover(th.hover)
+                        .cursor(Cursor::Pointer)
+                        .child(icon(&LIST_TODO, 15.0).color(th.muted_fg))
+                        .on_press(move |s: &mut AppState, tx: &mut Tx| {
+                            tx.instant();
+                            s.make_task(task_id.clone(), task_ch.clone());
+                        }),
+                );
+            }
+
+            wrapper = wrapper.child(
+                row()
+                    .key(format!("msg-actions-pos-{}", msg.id))
+                    .absolute(0.0, -10.0)
+                    .w_full()
+                    .pr(12.0)
+                    .justify_end()
+                    .child(action_bar),
+            );
+        }
+    }
+
+    wrapper
+}
+
+fn composer_view(
+    key: &'static str,
+    placeholder: &str,
+    edit: &TextEdit,
+    sending: bool,
+    error: Option<&str>,
+    mentions: &[Person],
+    mention_highlight: usize,
+    is_thread: bool,
+    accessor: fn(&mut AppState) -> &mut TextEdit,
+    on_send: fn(&mut AppState),
+    th: &BoardTheme,
+    kit: &Kit,
+) -> El {
+    let can_send = !sending && !edit.text.trim().is_empty();
+
+    let attach_btn = el()
+        .key(format!("{key}-attach"))
+        .size(30.0, 30.0)
+        .radius(15.0)
+        .center()
+        .hover(th.hover)
+        .cursor(Cursor::Pointer)
+        .child(icon(&PAPERCLIP, 16.0).color(th.muted_fg));
+
+    let send_btn = el()
+        .key(format!("{key}-send"))
+        .size(30.0, 30.0)
+        .radius(15.0)
+        .center()
+        .fill(if can_send { th.primary } else { th.muted })
+        .cursor(if can_send { Cursor::Pointer } else { Cursor::Default })
+        .child(icon(&ARROW_UP, 16.0).color(if can_send { th.primary_fg } else { th.muted_fg }))
+        .on_press(move |s: &mut AppState, tx: &mut Tx| {
+            tx.instant();
+            on_send(s);
+        });
+
+    // Auto-growing multiline input (1 to 6 lines, then scrolls internally) with zero extra vertical
+    // padding so the 1-line state is an exact 42pt concentric pill (r=21 around 30px circular buttons).
+    let raw_input = text_input(edit, kit.ty.ui)
+        .key(key)
+        .label(placeholder.to_string())
+        .placeholder(placeholder.to_string(), th.muted_fg)
+        .color(th.foreground)
+        .w_full()
+        .on_edit(accessor)
+        .on_key_preview(move |s: &mut AppState, ev: &KeyEvent, tx: &mut Tx| {
+            let text_now = if is_thread {
+                s.thread_composer.text.clone()
+            } else {
+                s.channel_composer.text.clone()
+            };
+            let matches = s.mention_suggestions(&text_now);
+            if !matches.is_empty() {
+                match ev.key {
+                    Key::Down => {
+                        tx.instant();
+                        s.mention_highlight = (s.mention_highlight + 1) % matches.len();
+                        return true;
+                    }
+                    Key::Up => {
+                        tx.instant();
+                        s.mention_highlight =
+                            (s.mention_highlight + matches.len() - 1) % matches.len();
+                        return true;
+                    }
+                    Key::Tab => {
+                        tx.instant();
+                        let idx = s.mention_highlight.min(matches.len() - 1);
+                        let handle = matches[idx].handle.clone();
+                        s.insert_mention(is_thread, &handle);
+                        return true;
+                    }
+                    Key::Enter if !ev.mods.shift => {
+                        tx.instant();
+                        let idx = s.mention_highlight.min(matches.len() - 1);
+                        let handle = matches[idx].handle.clone();
+                        s.insert_mention(is_thread, &handle);
+                        return true;
+                    }
+                    Key::Escape => {
+                        tx.instant();
+                        if let Some((at_pos, _)) = AppState::mention_query(&text_now) {
+                            s.mention_dismissed_at = Some(at_pos);
+                        }
+                        return true;
+                    }
+                    _ => {}
+                }
+            }
+            if matches!(ev.key, Key::Enter) && !ev.mods.shift {
+                tx.instant();
+                on_send(s);
+                return true;
+            }
+            false
+        });
+    let editor = auto_grow(raw_input, 1, 6)
+        .key(format!("{key}-grow"))
+        .grow(1.0)
+        .min_w(0.0);
+
+    // Exact concentric pill: 30px circular buttons (r=15) + 6px inset => 42px height, r=21.
+    let box_el = row()
+        .key(format!("{key}-box"))
+        .w_full()
+        .min_h(42.0)
+        .px(6.0)
+        .py(6.0)
+        .gap(8.0)
+        .items_end()
+        .radius(21.0)
+        .fill(th.card)
+        .border(1.0, th.input_border)
+        .shadow(6.0, 18.0, Color { r: 0.0, g: 0.0, b: 0.0, a: if th.dark { 0.35 } else { 0.08 } })
+        .child(attach_btn)
+        .child(
+            el().key(format!("{key}-input-wrap"))
+                .grow(1.0)
+                .min_w(0.0)
+                .py(5.0)
+                .child(editor),
+        )
+        .child(send_btn);
+
+    let mut wrapper = col()
+        .key(format!("{key}-wrap"))
+        .w_full()
+        .px(14.0)
+        .pb(14.0)
+        .gap(8.0);
+
+    // Vertical popup card matching apps/web/src/app/dashboard/mentions.tsx (w-72, rounded-2xl, p-1).
+    if !mentions.is_empty() {
+        let active_idx = mention_highlight.min(mentions.len() - 1);
+        let mut popup = col()
+            .key(format!("{key}-mentions-popup"))
+            .w(288.0)
+            .padding(4.0)
+            .gap(2.0)
+            .radius(16.0)
+            .fill(th.card)
+            .border(1.0, th.border)
+            .shadow(
+                8.0,
+                24.0,
+                Color {
+                    r: 0.0,
+                    g: 0.0,
+                    b: 0.0,
+                    a: if th.dark { 0.45 } else { 0.14 },
+                },
+            );
+
+        for (index, person) in mentions.iter().enumerate() {
+            let handle = person.handle.clone();
+            let selected = index == active_idx;
+            let avatar = if let Some(agent) = &person.agent {
+                if let Some(pixels) = agent_logo_pixels(agent, person.display_name.as_deref()) {
+                    el().key(format!("mention-av-{}", person.id))
+                        .size(24.0, 24.0)
+                        .radius(12.0)
+                        .clip_rounded(12.0)
+                        .pixels(pixels)
+                } else {
+                    el().key(format!("mention-av-{}", person.id))
+                        .size(24.0, 24.0)
+                        .radius(12.0)
+                        .center()
+                        .fill(th.muted)
+                        .child(icon(&SPARKLES, 12.0).color(th.agent_color(agent, None)))
+                }
+            } else {
+                el().key(format!("mention-av-{}", person.id))
+                    .size(24.0, 24.0)
+                    .radius(12.0)
+                    .center()
+                    .fill(th.muted)
+                    .child(
+                        text(initials(&person.name))
+                            .font(TextStyle::new(10.0, 500.0))
+                            .color(th.muted_fg),
+                    )
+            };
+
+            let secondary = if let Some(agent) = &person.agent {
+                let owner = person.owner.as_deref().unwrap_or("");
+                if person.display_name.is_some() {
+                    format!("{} via {owner}", agent_label(agent))
+                } else {
+                    format!("via {owner}")
+                }
+            } else {
+                format!("@{}", person.handle)
+            };
+
+            let item = row()
+                .key(format!("mention-{}", person.id))
+                .w_full()
+                .px(8.0)
+                .py(6.0)
+                .gap(8.0)
+                .center_y()
+                .radius(11.0)
+                .fill(if selected { th.muted } else { Color::TRANSPARENT })
+                .hover(th.muted)
+                .cursor(Cursor::Pointer)
+                .on_press(move |s: &mut AppState, tx: &mut Tx| {
+                    tx.instant();
+                    s.insert_mention(is_thread, &handle);
+                })
+                .child(avatar)
+                .child(
+                    text(person.display())
+                        .font(kit.ty.ui_medium)
+                        .color(th.foreground)
+                        .truncate(),
+                )
+                .child(
+                    text(secondary)
+                        .font(kit.ty.small)
+                        .color(th.muted_fg)
+                        .truncate()
+                        .grow(1.0),
+                );
+            popup = popup.child(item);
+        }
+
+        wrapper = wrapper.child(row().key(format!("{key}-mentions-align")).w_full().child(popup));
+    }
+
+    if let Some(err) = error {
+        wrapper = wrapper.child(
+            text(err.to_string())
+                .font(kit.ty.small)
+                .color(th.destructive)
+                .px(4.0),
+        );
+    }
+
+    wrapper.child(box_el)
+}
+
+// MARK: - Tasks Kanban Board Panel
+
+fn tasks_panel(s: &AppState, th: &BoardTheme, kit: &Kit) -> El {
+    let mut filter_bar = row().key("tasks-filters").gap(6.0).center_y().no_window_drag();
+    let all_active = s.task_channel_filter.is_none();
+    filter_bar = filter_bar.child(
+        el().key("filter-all")
+            .h(28.0)
+            .px(10.0)
+            .center()
+            .radius(999.0)
+            .fill(if all_active { th.muted } else { Color::TRANSPARENT })
+            .hover(th.hover)
+            .border(1.0, th.border)
+            .cursor(Cursor::Pointer)
+            .child(
+                text("All channels")
+                    .font(kit.ty.small_medium)
+                    .color(if all_active { th.foreground } else { th.muted_fg }),
+            )
+            .on_press(|s: &mut AppState| s.task_channel_filter = None),
+    );
+    for ch in s.channels.iter().take(4) {
+        let is_on = s.task_channel_filter.as_deref() == Some(ch.path.as_str());
+        let path = ch.path.clone();
+        filter_bar = filter_bar.child(
+            el().key(format!("filter-{}", ch.path))
+                .h(28.0)
+                .px(10.0)
+                .center()
+                .radius(999.0)
+                .fill(if is_on { th.muted } else { Color::TRANSPARENT })
+                .hover(th.hover)
+                .border(1.0, th.border)
+                .cursor(Cursor::Pointer)
+                .child(
+                    text(format!("#{}", ch.path))
+                        .font(kit.ty.small_medium)
+                        .color(if is_on { th.foreground } else { th.muted_fg }),
+                )
+                .on_press(move |s: &mut AppState| s.task_channel_filter = Some(path.clone())),
+        );
+    }
+
+    let new_task_btn = row()
+        .key("new-task-btn")
+        .h(30.0)
+        .px(12.0)
+        .gap(5.0)
+        .center_y()
+        .radius(8.0)
+        .fill(th.primary)
+        .cursor(Cursor::Pointer)
+        .no_window_drag()
+        .child(icon(&PLUS, 14.0).color(th.primary_fg))
+        .child(text("New task").font(kit.ty.small_medium).color(th.primary_fg))
+        .on_press(|s: &mut AppState| {
+            s.new_task_channel = s
+                .task_channel_filter
+                .clone()
+                .unwrap_or_else(|| s.active_channel.clone());
+            s.modal = ActiveModal::NewTask;
+            s.modal_input = TextEdit::new("");
+            s.modal_input.focused = true;
+        });
+
+    let header = col()
+        .key("tasks-header")
+        .w_full()
+        .child(
+            row()
+                .w_full()
+                .h(52.0)
+                .px(16.0)
+                .center_y()
+                .justify_between()
+                .window_drag()
+                .child(header_pill(th, kit, false, "Tasks"))
+                .child(row().gap(10.0).center_y().child(filter_bar).child(new_task_btn)),
+        )
+        .child(el().w_full().h(1.0).fill(th.border));
+
+    let filtered: Vec<&Message> = s
+        .tasks
+        .iter()
+        .filter(|m| {
+            s.task_channel_filter
+                .as_deref()
+                .map(|ch| m.channel == ch)
+                .unwrap_or(true)
+        })
+        .collect();
+
+    let mut content = col().key("tasks-body").w_full().grow(1.0).min_h(0.0);
+
+    if let Some(err) = &s.task_drag_error {
+        content = content.child(
+            row()
+                .key("task-drag-error")
+                .w_full()
+                .px(16.0)
+                .py(8.0)
+                .center_y()
+                .justify_between()
+                .fill(th.destructive_bg)
+                .child(text(err.clone()).font(kit.ty.small).color(th.destructive))
+                .child(
+                    el().key("dismiss-drag-err")
+                        .size(22.0, 22.0)
+                        .radius(6.0)
+                        .center()
+                        .cursor(Cursor::Pointer)
+                        .child(icon(&X_ICON, 13.0).color(th.destructive))
+                        .on_press(|s: &mut AppState| s.task_drag_error = None),
+                ),
+        );
+    }
+
+    let board_body = if filtered.is_empty() {
+        col()
+            .key("tasks-empty")
+            .w_full()
+            .grow(1.0)
+            .center()
+            .gap(8.0)
+            .child(icon(&LIST_TODO, 28.0).color(th.muted_fg))
+            .child(
+                text(match &s.task_channel_filter {
+                    Some(ch) => format!("No tasks in #{ch}"),
+                    None => "No tasks yet".to_string(),
+                })
+                .font(kit.ty.ui_medium)
+                .color(th.foreground),
+            )
+            .child(
+                text("Create a task or turn any message into one.")
+                    .font(kit.ty.small)
+                    .color(th.muted_fg),
+            )
+    } else {
+        // Horizontal scroll viewport so narrow windows / open thread panels can scroll all 4 columns.
+        let mut board_row = row()
+            .key("kanban-columns")
+            .h_full()
+            .min_h(0.0)
+            .padding(14.0)
+            .gap(12.0);
+
+        for spec in TASK_COLUMNS {
+            let col_key = spec.key;
+            let items: Vec<&Message> = filtered
+                .iter()
+                .copied()
+                .filter(|m| {
+                    m.task
+                        .as_ref()
+                        .map(|t| spec.states.contains(&t.state))
+                        .unwrap_or(false)
+                })
+                .collect();
+
+            let (drop_valid, drop_hovered, drop_invalid) = match &s.dragging_task {
+                Some(drag_id) => {
+                    let valid = s.can_drop_task_on_column(drag_id, col_key).is_ok();
+                    let hovered = valid && s.drop_hover_col == Some(col_key);
+                    (valid, hovered, !valid)
+                }
+                None => (false, false, false),
+            };
+
+            let mut cards = col()
+                .key(format!("col-cards-{col_key}"))
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .gap(8.0)
+                .scroll(ScrollSpec { stick_bottom: false });
+
+            if items.is_empty() {
+                cards = cards.child(
+                    el().key(format!("col-empty-{col_key}"))
+                        .w_full()
+                        .py(20.0)
+                        .center()
+                        .child(text("Nothing here").font(kit.ty.small).color(th.muted_fg)),
+                );
+            } else {
+                for task in &items {
+                    let active = s.selected_thread.as_deref() == Some(task.id.as_str());
+                    let is_dragging = s.dragging_task.as_deref() == Some(task.id.as_str());
+                    cards = cards.child(task_card(task, active, is_dragging, th, kit));
+                }
+            }
+
+            let col_bg = if drop_hovered {
+                th.primary.alpha(0.14)
+            } else {
+                th.muted_soft
+            };
+            let col_border = if drop_hovered {
+                th.primary_bright
+            } else if drop_valid {
+                th.primary_bright.alpha(0.4)
+            } else {
+                Color::TRANSPARENT
+            };
+
+            let mut column = col()
+                .key(format!("col-{col_key}"))
+                .w(248.0)
+                .h_full()
+                .min_h(0.0)
+                .padding(10.0)
+                .gap(10.0)
+                .radius(14.0)
+                .fill(col_bg)
+                .border(2.0, col_border)
+                .accepts_payload(|_: &AppState, payload| payload.is::<String>())
+                .on_payload_hover(move |s: &mut AppState, hover, _| {
+                    if matches!(hover.phase(), PayloadHoverPhase::Leave) {
+                        if s.drop_hover_col == Some(col_key) {
+                            s.drop_hover_col = None;
+                        }
+                    } else {
+                        s.drop_hover_col = Some(col_key);
+                    }
+                })
+                .on_payload_drop_as::<AppState, String>(move |s, task_id, _, _| {
+                    s.drop_task_on_column(task_id, col_key);
+                })
+                .child(
+                    row()
+                        .w_full()
+                        .px(4.0)
+                        .center_y()
+                        .justify_between()
+                        .child(
+                            text(spec.title)
+                                .font(TextStyle::new(14.5, 600.0))
+                                .color(th.foreground),
+                        )
+                        .child(
+                            el().px(7.0)
+                                .py(1.0)
+                                .radius(999.0)
+                                .fill(th.card)
+                                .child(
+                                    text(items.len().to_string())
+                                        .font(TextStyle::new(11.0, 500.0))
+                                        .color(th.muted_fg),
+                                ),
+                        ),
+                )
+                .child(cards);
+
+            if drop_invalid {
+                column = column.opacity(0.45);
+            }
+            board_row = board_row.child(column);
+        }
+
+        el().key("kanban-scroll-x")
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .scroll_x()
+            .child(board_row)
+    };
+
+    panel_shell("panel-tasks", th)
+        .grow(1.0)
+        .child(header)
+        .child(content.child(board_body))
+}
+
+fn task_card(msg: &Message, active: bool, is_dragging: bool, th: &BoardTheme, kit: &Kit) -> El {
+    let id = msg.id.clone();
+    let drag_id = msg.id.clone();
+    let mut card = col()
+        .key(format!("task-card-{}", msg.id))
+        .w_full()
+        .padding(12.0)
+        .gap(8.0)
+        .radius(12.0)
+        .fill(th.card)
+        .border(1.0, if active { th.primary_bright } else { th.border })
+        .cursor(Cursor::Pointer)
+        .drag_payload(drag_id)
+        .on_payload_drag_start(|s: &mut AppState, payload, _| {
+            if let Some(tid) = payload.downcast_ref::<String>() {
+                s.dragging_task = Some(tid.clone());
+                s.task_drag_error = None;
+            }
+        })
+        .on_payload_drag_end(|s: &mut AppState, _, _| {
+            s.dragging_task = None;
+            s.drop_hover_col = None;
+        })
+        .on_press(move |s: &mut AppState, tx: &mut Tx| {
+            tx.instant();
+            s.open_thread(id.clone());
+        })
+        .child(
+            text(msg.text.clone())
+                .font(kit.ty.ui)
+                .color(th.foreground)
+                .wrap(),
+        );
+
+    if is_dragging {
+        card = card.opacity(0.3);
+    }
+
+    if let Some(task) = &msg.task {
+        if let Some(blocked) = &task.blocked {
+            card = card.child(
+                row()
+                    .w_full()
+                    .px(8.0)
+                    .py(5.0)
+                    .gap(5.0)
+                    .center_y()
+                    .radius(8.0)
+                    .fill(th.destructive_bg)
+                    .child(icon(&HAND, 13.0).color(th.destructive))
+                    .child(
+                        text(blocked.reason.clone())
+                            .font(TextStyle::new(11.5, 400.0))
+                            .color(th.destructive)
+                            .wrap()
+                            .grow(1.0),
+                    ),
+            );
+        } else if let Some(result) = &task.result {
+            if !result.is_empty() {
+                card = card.child(
+                    row()
+                        .w_full()
+                        .px(8.0)
+                        .py(5.0)
+                        .gap(5.0)
+                        .center_y()
+                        .radius(8.0)
+                        .fill(th.success_bg)
+                        .child(icon(&CHECK, 13.0).color(th.success))
+                        .child(
+                            text(result.clone())
+                                .font(TextStyle::new(11.5, 400.0))
+                                .color(th.success)
+                                .wrap()
+                                .grow(1.0),
+                        ),
+                );
+            }
+        }
+    }
+
+    let mut left = row().gap(8.0).center_y().child(
+        text(format!("#{}", msg.channel))
+            .font(TextStyle::new(11.5, 500.0))
+            .color(th.muted_fg),
+    );
+    if let Some(replies) = msg.reply_count {
+        if replies > 0 {
+            left = left.child(
+                row()
+                    .gap(3.0)
+                    .center_y()
+                    .child(icon(&MESSAGE_SQUARE, 12.0).color(th.muted_fg))
+                    .child(
+                        text(replies.to_string())
+                            .font(TextStyle::new(11.5, 400.0))
+                            .color(th.muted_fg),
+                    ),
+            );
+        }
+    }
+
+    let person_label = msg
+        .owner
+        .as_deref()
+        .unwrap_or(&msg.author)
+        .split_whitespace()
+        .next()
+        .unwrap_or(&msg.author)
+        .to_string();
+
+    let right = row()
+        .gap(5.0)
+        .center_y()
+        .child(sender_avatar(msg, 20.0, th, kit))
+        .child(
+            text(person_label)
+                .font(TextStyle::new(11.5, 400.0))
+                .color(th.muted_fg)
+                .truncate(),
+        );
+
+    card.child(
+        row()
+            .w_full()
+            .center_y()
+            .justify_between()
+            .gap(6.0)
+            .child(left)
+            .child(right),
+    )
+}
+
+// MARK: - Right Thread / Task Inspector Panel
+
+fn thread_panel(s: &AppState, thread_id: &str, th: &BoardTheme, kit: &Kit) -> El {
+    let detail = s.threads.get(thread_id);
+    let is_task = detail.is_some_and(|d| d.message.task.is_some());
+    let channel_name = detail
+        .map(|d| d.message.channel.clone())
+        .unwrap_or_else(|| s.active_channel.clone());
+
+    let header_left = row()
+        .gap(8.0)
+        .center_y()
+        .child(header_pill(
+            th,
+            kit,
+            false,
+            if is_task { "Task" } else { "Thread" },
+        ))
+        .child(
+            text(format!("#{channel_name}"))
+                .font(kit.ty.small)
+                .color(th.muted_fg),
+        );
+
+    let mut header_right = row().gap(4.0).center_y().no_window_drag();
+    if let Some(d) = detail {
+        if d.message.task.is_none() {
+            let mid = d.message.id.clone();
+            let ch = d.message.channel.clone();
+            header_right = header_right.child(
+                row()
+                    .key("thread-make-task")
+                    .h(28.0)
+                    .px(9.0)
+                    .gap(5.0)
+                    .center_y()
+                    .radius(8.0)
+                    .hover(th.hover)
+                    .cursor(Cursor::Pointer)
+                    .child(icon(&LIST_TODO, 14.0).color(th.muted_fg))
+                    .child(
+                        text("Make task")
+                            .font(kit.ty.small_medium)
+                            .color(th.foreground),
+                    )
+                    .on_press(move |s: &mut AppState| s.make_task(mid.clone(), ch.clone())),
+            );
+        }
+    }
+    header_right = header_right.child(
+        el().key("close-thread")
+            .size(28.0, 28.0)
+            .radius(8.0)
+            .center()
+            .hover(th.hover)
+            .cursor(Cursor::Pointer)
+            .child(icon(&X_ICON, 15.0).color(th.muted_fg))
+            .on_press(|s: &mut AppState, tx: &mut Tx| {
+                tx.instant();
+                s.selected_thread = None;
+            }),
+    );
+
+    let header = col()
+        .key("thread-header")
+        .w_full()
+        .child(
+            row()
+                .w_full()
+                .h(52.0)
+                .px(14.0)
+                .center_y()
+                .justify_between()
+                .window_drag()
+                .child(header_left)
+                .child(header_right),
+        )
+        .child(el().w_full().h(1.0).fill(th.border));
+
+    let mut body_content = col()
+        .key(format!("thread-content-{thread_id}"))
+        .w_full()
+        .px(12.0)
+        .pt(12.0)
+        .pb(84.0)
+        .gap(6.0);
+
+    if let Some(d) = detail {
+        body_content = body_content.child(message_row(&d.message, false, false, false, false, th, kit));
+
+        if let Some(task) = &d.message.task {
+            body_content = body_content.child(task_detail_card(&d.message, task.state, th, kit));
+        }
+
+        let count_label = match d.replies.len() {
+            0 => "No replies yet".to_string(),
+            1 => "1 reply".to_string(),
+            n => format!("{n} replies"),
+        };
+        body_content = body_content.child(
+            row()
+                .key("thread-replies-div")
+                .w_full()
+                .px(10.0)
+                .py(8.0)
+                .gap(8.0)
+                .center_y()
+                .child(text(count_label).font(kit.ty.small_medium).color(th.muted_fg))
+                .child(el().grow(1.0).h(1.0).fill(th.border)),
+        );
+
+        let mut prev: Option<&Message> = None;
+        for reply in &d.replies {
+            let compact = prev.is_some_and(|p| p.author == reply.author);
+            body_content = body_content.child(message_row(reply, compact, false, false, false, th, kit));
+            prev = Some(reply);
+        }
+    } else {
+        body_content = body_content.child(
+            col()
+                .w_full()
+                .py(32.0)
+                .center()
+                .child(text("Loading thread…").font(kit.ty.small).color(th.muted_fg)),
+        );
+    }
+
+    let scroll_area = col()
+        .key(format!("thread-scroll-{thread_id}"))
+        .w_full()
+        .h_full()
+        .scroll(ScrollSpec { stick_bottom: false })
+        .child(body_content);
+
+    let mentions = s.mention_suggestions(&s.thread_composer.text);
+    let floating_composer = col()
+        .key("thread-composer-overlay")
+        .absolute(0.0, 0.0)
+        .w_full()
+        .h_full()
+        .justify_end()
+        .child(composer_view(
+            "thread-composer",
+            "Reply in thread",
+            &s.thread_composer,
+            s.sending,
+            None,
+            &mentions,
+            s.mention_highlight,
+            true,
+            |s| &mut s.thread_composer,
+            |s| s.send_thread_reply(),
+            th,
+            kit,
+        ));
+
+    let body_stack = el()
+        .key("thread-body-stack")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .child(scroll_area)
+        .child(floating_composer);
+
+    panel_shell("panel-thread", th)
+        .w(390.0)
+        .child(header)
+        .child(body_stack)
+}
+
+fn task_detail_card(msg: &Message, state: TaskState, th: &BoardTheme, kit: &Kit) -> El {
+    let mut card = col()
+        .key(format!("task-detail-{}", msg.id))
+        .w_full()
+        .px(12.0)
+        .py(10.0)
+        .gap(8.0)
+        .radius(12.0)
+        .fill(th.muted_soft)
+        .border(1.0, th.border);
+
+    if let Some(task) = &msg.task {
+        if let Some(claim) = &task.claim {
+            if let Some(actor) = &claim.actor {
+                card = card.child(
+                    text(format!("{} is working on this", actor_label(actor)))
+                        .font(kit.ty.small_medium)
+                        .color(th.primary_bright),
+                );
+            }
+        }
+        if let Some(blocked) = &task.blocked {
+            card = card.child(
+                text(format!("Blocked: {}", blocked.reason))
+                    .font(kit.ty.small)
+                    .color(th.destructive)
+                    .wrap(),
+            );
+        }
+        if let Some(result) = &task.result {
+            if !result.is_empty() {
+                card = card.child(
+                    text(format!("Result: {result}"))
+                        .font(kit.ty.small)
+                        .color(th.success)
+                        .wrap(),
+                );
+            }
+        }
+    }
+
+    let mut actions = row().gap(6.0).center_y();
+    let mid = msg.id.clone();
+    let ch = msg.channel.clone();
+
+    let action_btn = |key: &'static str,
+                      label: &'static str,
+                      primary: bool,
+                      action: Option<TaskAction>,
+                      mid: String,
+                      ch: String| {
+        el().key(key)
+            .h(28.0)
+            .px(10.0)
+            .center()
+            .radius(8.0)
+            .fill(if primary { th.primary } else { th.card })
+            .border(1.0, if primary { th.primary } else { th.border })
+            .cursor(Cursor::Pointer)
+            .child(
+                text(label)
+                    .font(kit.ty.small_medium)
+                    .color(if primary { th.primary_fg } else { th.foreground }),
+            )
+            .on_press(move |s: &mut AppState| match action {
+                Some(act) => s.run_task_action(act, mid.clone(), ch.clone(), None),
+                None => {
+                    s.modal = ActiveModal::BlockTask {
+                        id: mid.clone(),
+                        channel: ch.clone(),
+                    };
+                    s.modal_input = TextEdit::new("");
+                    s.modal_input.focused = true;
+                }
+            })
+    };
+
+    match state {
+        TaskState::Ready => {
+            actions = actions
+                .child(action_btn("act-done", "Mark done", true, Some(TaskAction::Complete), mid.clone(), ch.clone()))
+                .child(action_btn("act-block", "Block…", false, None, mid.clone(), ch.clone()))
+                .child(action_btn("act-cancel", "Cancel", false, Some(TaskAction::Cancel), mid, ch));
+            card = card.child(actions);
+        }
+        TaskState::Waiting => {
+            actions = actions
+                .child(action_btn("act-block", "Block…", false, None, mid.clone(), ch.clone()))
+                .child(action_btn("act-cancel", "Cancel", false, Some(TaskAction::Cancel), mid, ch));
+            card = card.child(actions);
+        }
+        TaskState::Blocked => {
+            actions = actions
+                .child(action_btn("act-unblock", "Unblock", true, Some(TaskAction::Unblock), mid.clone(), ch.clone()))
+                .child(action_btn("act-done", "Mark done", false, Some(TaskAction::Complete), mid.clone(), ch.clone()))
+                .child(action_btn("act-cancel", "Cancel", false, Some(TaskAction::Cancel), mid, ch));
+            card = card.child(actions);
+        }
+        TaskState::Failed => {
+            actions = actions
+                .child(action_btn("act-reopen", "Reopen", true, Some(TaskAction::Reopen), mid.clone(), ch.clone()))
+                .child(action_btn("act-cancel", "Cancel", false, Some(TaskAction::Cancel), mid, ch));
+            card = card.child(actions);
+        }
+        TaskState::Claimed | TaskState::Completed | TaskState::Canceled => {}
+    }
+
+    el().px(10.0).py(4.0).child(card)
+}
+
+// MARK: - Settings Panel (centered & matching website Profile / Assistants tabs)
+
+fn settings_panel(s: &AppState, th: &BoardTheme, kit: &Kit) -> El {
+    let header = col()
+        .key("settings-header")
+        .w_full()
+        .child(
+            row()
+                .w_full()
+                .h(52.0)
+                .px(16.0)
+                .center_y()
+                .window_drag()
+                .child(header_pill(th, kit, false, "Settings")),
+        )
+        .child(el().w_full().h(1.0).fill(th.border));
+
+    let tab_btn = |key: &'static str, label: &'static str, tab: SettingsTab| {
+        let active = s.settings_tab == tab;
+        el().key(key)
+            .h(30.0)
+            .px(14.0)
+            .center()
+            .radius(8.0)
+            .fill(if active { th.card } else { Color::TRANSPARENT })
+            .border(1.0, if active { th.border } else { Color::TRANSPARENT })
+            .cursor(Cursor::Pointer)
+            .child(
+                text(label)
+                    .font(kit.ty.small_medium)
+                    .color(if active { th.foreground } else { th.muted_fg }),
+            )
+            .on_press(move |s: &mut AppState, tx: &mut Tx| {
+                tx.instant();
+                s.settings_tab = tab;
+            })
+    };
+
+    let tabs = row()
+        .key("settings-tabs")
+        .padding(3.0)
+        .gap(2.0)
+        .radius(10.0)
+        .fill(th.muted_soft)
+        .child(tab_btn("tab-profile", "Profile", SettingsTab::Profile))
+        .child(tab_btn("tab-assistants", "Assistants", SettingsTab::Assistants));
+
+    let card = |key: &'static str, title: &str, subtitle: &str, inner: El| {
+        col()
+            .key(key)
+            .w_full()
+            .padding(20.0)
+            .gap(14.0)
+            .radius(14.0)
+            .fill(th.card)
+            .border(1.0, th.border)
+            .child(
+                col()
+                    .gap(2.0)
+                    .child(text(title.to_string()).font(kit.ty.body_medium).color(th.foreground))
+                    .child(text(subtitle.to_string()).font(kit.ty.small).color(th.muted_fg)),
+            )
+            .child(inner)
+    };
+
+    let name = s
+        .user
+        .as_ref()
+        .map(|u| u.name.clone())
+        .unwrap_or_else(|| "Member".into());
+    let email = s
+        .user
+        .as_ref()
+        .map(|u| u.email.clone())
+        .unwrap_or_default();
+
+    let mut inner_col = col()
+        .key("settings-center")
+        .w_full()
+        .max_w(620.0)
+        .gap(16.0)
+        .child(row().child(tabs));
+
+    match s.settings_tab {
+        SettingsTab::Profile => {
+            let profile_card = card(
+                "settings-profile-card",
+                "Profile",
+                "How you appear to your family and agents on the board.",
+                row()
+                    .w_full()
+                    .center_y()
+                    .justify_between()
+                    .child(
+                        row()
+                            .gap(12.0)
+                            .center_y()
+                            .child(
+                                el().size(44.0, 44.0)
+                                    .radius(22.0)
+                                    .center()
+                                    .fill(th.primary)
+                                    .child(
+                                        text(initials(&name))
+                                            .font(kit.ty.ui_medium)
+                                            .color(th.primary_fg),
+                                    ),
+                            )
+                            .child(
+                                col()
+                                    .gap(2.0)
+                                    .child(text(name).font(kit.ty.ui_medium).color(th.foreground))
+                                    .child(text(email).font(kit.ty.small).color(th.muted_fg)),
+                            ),
+                    )
+                    .child(
+                        el().key("settings-signout")
+                            .h(32.0)
+                            .px(12.0)
+                            .center()
+                            .radius(8.0)
+                            .fill(th.destructive_bg)
+                            .cursor(Cursor::Pointer)
+                            .child(text("Sign out").font(kit.ty.small_medium).color(th.destructive))
+                            .on_press(|s: &mut AppState| s.sign_out()),
+                    ),
+            );
+
+            let connection_card = card(
+                "settings-connection-card",
+                "Connection",
+                "Server and live event stream status.",
+                col()
+                    .gap(10.0)
+                    .child(
+                        row()
+                            .w_full()
+                            .justify_between()
+                            .child(text("Server").font(kit.ty.small).color(th.muted_fg))
+                            .child(
+                                text(if s.mock {
+                                    "Sample Data".to_string()
+                                } else {
+                                    s.client.base_url.clone()
+                                })
+                                .font(kit.ty.small_medium)
+                                .color(th.foreground),
+                            ),
+                    )
+                    .child(
+                        row()
+                            .w_full()
+                            .justify_between()
+                            .child(text("Live updates").font(kit.ty.small).color(th.muted_fg))
+                            .child(
+                                text(s.live_status.label())
+                                    .font(kit.ty.small_medium)
+                                    .color(th.foreground),
+                            ),
+                    ),
+            );
+
+            inner_col = inner_col.child(profile_card).child(connection_card);
+        }
+        SettingsTab::Assistants => {
+            let agents: Vec<&Person> = s.people.iter().filter(|p| p.agent.is_some()).collect();
+            let members: Vec<&Person> = s.people.iter().filter(|p| p.agent.is_none()).collect();
+
+            let mut agents_list = col().gap(10.0);
+            if agents.is_empty() {
+                agents_list = agents_list.child(
+                    text("No assistants connected yet.")
+                        .font(kit.ty.small)
+                        .color(th.muted_fg),
+                );
+            } else {
+                for person in agents {
+                    let avatar = if let Some(agent) = &person.agent {
+                        if let Some(pixels) =
+                            agent_logo_pixels(agent, person.display_name.as_deref())
+                        {
+                            el().size(32.0, 32.0)
+                                .radius(16.0)
+                                .clip_rounded(16.0)
+                                .pixels(pixels)
+                        } else {
+                            el().size(32.0, 32.0)
+                                .radius(16.0)
+                                .center()
+                                .fill(th.muted)
+                                .child(icon(&SPARKLES, 15.0).color(th.agent_color(agent, None)))
+                        }
+                    } else {
+                        el().size(32.0, 32.0).radius(16.0).fill(th.muted)
+                    };
+                    agents_list = agents_list.child(
+                        row()
+                            .key(format!("agent-row-{}", person.id))
+                            .w_full()
+                            .gap(12.0)
+                            .center_y()
+                            .child(avatar)
+                            .child(
+                                col()
+                                    .gap(1.0)
+                                    .child(
+                                        row()
+                                            .gap(6.0)
+                                            .center_y()
+                                            .child(
+                                                text(person.display())
+                                                    .font(kit.ty.ui_medium)
+                                                    .color(th.foreground),
+                                            )
+                                            .child(
+                                                text(
+                                                    person
+                                                        .owner
+                                                        .as_deref()
+                                                        .map(|o| format!("via {o}"))
+                                                        .unwrap_or_default(),
+                                                )
+                                                .font(kit.ty.small)
+                                                .color(th.muted_fg),
+                                            ),
+                                    )
+                                    .child(
+                                        text(format!("@{}", person.handle))
+                                            .font(TextStyle::new(11.5, 400.0))
+                                            .color(th.muted_fg),
+                                    ),
+                            ),
+                    );
+                }
+            }
+
+            let mut family_list = col().gap(10.0);
+            for person in members {
+                family_list = family_list.child(
+                    row()
+                        .key(format!("member-row-{}", person.id))
+                        .w_full()
+                        .gap(12.0)
+                        .center_y()
+                        .child(
+                            el().size(32.0, 32.0)
+                                .radius(16.0)
+                                .center()
+                                .fill(th.muted)
+                                .child(
+                                    text(initials(&person.name))
+                                        .font(kit.ty.small_medium)
+                                        .color(th.muted_fg),
+                                ),
+                        )
+                        .child(
+                            col()
+                                .gap(1.0)
+                                .child(
+                                    text(person.name.clone())
+                                        .font(kit.ty.ui_medium)
+                                        .color(th.foreground),
+                                )
+                                .child(
+                                    text(format!("@{}", person.handle))
+                                        .font(TextStyle::new(11.5, 400.0))
+                                        .color(th.muted_fg),
+                                ),
+                        ),
+                );
+            }
+
+            inner_col = inner_col
+                .child(card(
+                    "settings-agents-card",
+                    "Connected assistants",
+                    "AI assistants that can read, post, and pick up tasks on your family board.",
+                    agents_list,
+                ))
+                .child(card(
+                    "settings-family-card",
+                    "Family members",
+                    "Everyone who shares this board.",
+                    family_list,
+                ));
+        }
+    }
+
+    let body = col()
+        .key("settings-scroll")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .items_center()
+        .px(24.0)
+        .py(24.0)
+        .scroll(ScrollSpec { stick_bottom: false })
+        .child(inner_col);
+
+    panel_shell("panel-settings", th).grow(1.0).child(header).child(body)
+}
+
+// MARK: - Modal Overlay
+
+fn modal_overlay(s: &AppState, th: &BoardTheme, kit: &Kit) -> El {
+    let (title, desc, placeholder, action_label) = match &s.modal {
+        ActiveModal::NewChannel => (
+            "New channel",
+            "It appears for everyone once you post the first message.",
+            "weekend-plans",
+            "Open",
+        ),
+        ActiveModal::NewTask => (
+            "New task",
+            "Add a task to the board for the family or an agent.",
+            "What needs to get done?",
+            "Create task",
+        ),
+        ActiveModal::BlockTask { .. } => (
+            "Block this task",
+            "Say what it's waiting on, so whoever picks it up next knows.",
+            "Waiting on dates from Mom",
+            "Block task",
+        ),
+        ActiveModal::None => return el(),
+    };
+
+    let dialog = col()
+        .key("modal-dialog")
+        .w(400.0)
+        .padding(22.0)
+        .gap(14.0)
+        .radius(16.0)
+        .fill(th.card)
+        .border(1.0, th.border)
+        .child(
+            col()
+                .gap(4.0)
+                .child(text(title).font(kit.ty.body_medium).color(th.foreground))
+                .child(text(desc).font(kit.ty.small).color(th.muted_fg).wrap()),
+        )
+        .child(
+            row()
+                .w_full()
+                .h(38.0)
+                .px(12.0)
+                .center_y()
+                .radius(10.0)
+                .fill(th.background)
+                .border(1.0, th.input_border)
+                .child(
+                    text_input(&s.modal_input, kit.ty.ui)
+                        .key("modal-input")
+                        .label(title)
+                        .placeholder(placeholder, th.muted_fg)
+                        .color(th.foreground)
+                        .grow(1.0)
+                        .on_edit(|s: &mut AppState| &mut s.modal_input)
+                        .on_submit(|s: &mut AppState, _| s.submit_modal()),
+                ),
+        )
+        .child(
+            row()
+                .w_full()
+                .justify_end()
+                .gap(8.0)
+                .child(
+                    el().key("modal-cancel")
+                        .h(32.0)
+                        .px(12.0)
+                        .center()
+                        .radius(8.0)
+                        .fill(th.background)
+                        .border(1.0, th.border)
+                        .cursor(Cursor::Pointer)
+                        .child(text("Cancel").font(kit.ty.small_medium).color(th.foreground))
+                        .on_press(|s: &mut AppState| s.modal = ActiveModal::None),
+                )
+                .child(
+                    el().key("modal-submit")
+                        .h(32.0)
+                        .px(14.0)
+                        .center()
+                        .radius(8.0)
+                        .fill(th.primary)
+                        .cursor(Cursor::Pointer)
+                        .child(
+                            text(action_label)
+                                .font(kit.ty.small_medium)
+                                .color(th.primary_fg),
+                        )
+                        .on_press(|s: &mut AppState| s.submit_modal()),
+                ),
+        );
+
+    el().key("modal-scrim")
+        .absolute(0.0, 0.0)
+        .w_full()
+        .h_full()
+        .center()
+        .fill(th.scrim)
+        .child(dialog)
+}

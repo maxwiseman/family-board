@@ -50,7 +50,16 @@ import {
 } from "@family-board/ui/components/sidebar";
 import { Skeleton } from "@family-board/ui/components/skeleton";
 import { cn } from "@family-board/ui/lib/utils";
-import { CircleAlert, Hash, RefreshCw, Search, SearchX, X } from "lucide-react";
+import {
+	ChevronLeft,
+	CircleAlert,
+	Hash,
+	ListTodo,
+	RefreshCw,
+	Search,
+	SearchX,
+	X,
+} from "lucide-react";
 import { type FormEvent, useMemo, useState } from "react";
 
 import type { authClient } from "@/lib/auth-client";
@@ -197,7 +206,7 @@ export default function Dashboard({
 	}
 
 	return (
-		<SidebarProvider className="h-svh">
+		<SidebarProvider className="h-dvh">
 			<AppSidebar
 				channels={channelPaths}
 				activeChannel={channel}
@@ -244,7 +253,7 @@ export default function Dashboard({
 					}
 					className={cn("flex-1", selected && "hidden md:flex")}
 				>
-					<header className="flex h-14 shrink-0 items-center gap-2 px-3">
+					<header className="flex h-14 shrink-0 items-center gap-2 px-3 max-md:mt-[env(safe-area-inset-top)]">
 						<SidebarTrigger className="md:hidden" />
 						{view === "settings" || view === "tasks" ? (
 							<>
@@ -354,17 +363,44 @@ export default function Dashboard({
 				</Panel>
 				{view !== "settings" && selected && (
 					<Panel aria-label="Thread" className="w-full md:w-96 lg:w-[440px]">
-						<header className="flex h-14 shrink-0 items-center gap-2 px-3">
+						<header className="flex h-14 shrink-0 items-center gap-2 px-3 max-md:mt-[env(safe-area-inset-top)]">
+							{/* On phones the thread replaces the feed, so it gets a back button. */}
+							<Button
+								variant="ghost"
+								size="icon-sm"
+								className="md:hidden"
+								onClick={() => !pending && setSelected(null)}
+								aria-label="Back"
+							>
+								<ChevronLeft />
+							</Button>
 							<h2 className="bg-muted rounded-full px-3.5 py-1.5 text-sm font-medium">
 								{detailQuery.data?.message.task ? "Task" : "Thread"}
 							</h2>
 							<span className="text-muted-foreground truncate text-sm">
 								#{detailQuery.data?.message.channel ?? channel}
 							</span>
+							{detailQuery.data && !detailQuery.data.message.task && (
+								<Button
+									variant="ghost"
+									size="sm"
+									className="ml-auto"
+									onClick={() =>
+										detailQuery.data && void makeTask(detailQuery.data.message)
+									}
+								>
+									<ListTodo data-icon="inline-start" />
+									Make task
+								</Button>
+							)}
 							<Button
 								variant="ghost"
 								size="icon-sm"
-								className="ml-auto"
+								className={cn(
+									"max-md:hidden",
+									(!detailQuery.data || detailQuery.data.message.task) &&
+										"ml-auto",
+								)}
 								onClick={() => !pending && setSelected(null)}
 								aria-label="Close thread"
 							>

@@ -1,0 +1,183 @@
+import SwiftUI
+import UIKit
+
+/// How agents are named, colored, and pictured (matches board-api.ts on the web).
+enum Agents {
+    private static let names: [String: String] = [
+        "claude-duet": "Claude Duet", "grok-bot": "Grok Bot", "dot": "Dots", "dots": "Dots",
+        "chatgpt": "ChatGPT", "claude": "Claude", "codex": "Codex", "fx": "fx", "grok": "Grok", "pi": "Pi",
+    ]
+
+    static func label(_ agent: String) -> String {
+        let key = agent.split(separator: "/").first.map(String.init) ?? agent
+        return names[key.lowercased()] ?? key.prefix(1).uppercased() + key.dropFirst()
+    }
+
+    /// Bundled logo image copied from the web app (instant display offline and in mock mode).
+    static func bundledLogo(_ agent: String, agentName: String? = nil) -> UIImage? {
+        let key = (agent.split(separator: "/").first.map(String.init) ?? agent).lowercased()
+        let nameKey = agentName?.lowercased()
+        let resource: String? = switch key {
+        case "claude-duet": "claude-duet"
+        case "grok-bot": "grok-bot"
+        case "dot", "dots": "dots"
+        case "claude": "claude"
+        case "codex": "codex"
+        case "grok": "grok"
+        case "pi": "pi"
+        case "fx": "fx"
+        default:
+            (nameKey == "dot" || nameKey == "dots") ? "dots" : nil
+        }
+        guard let resource else { return nil }
+        if let url = Bundle.main.url(forResource: resource, withExtension: "png")
+            ?? Bundle.main.url(forResource: resource, withExtension: "png", subdirectory: "AgentLogos"),
+           let image = UIImage(contentsOfFile: url.path) {
+            return image
+        }
+        return nil
+    }
+
+    /// Server path of an agent's logo, or nil for the generic bot icon.
+    static func logoPath(_ agent: String) -> String? {
+        let key = (agent.split(separator: "/").first.map(String.init) ?? agent).lowercased()
+        switch key {
+        case "claude-duet": return "/agent-logos/claude-duet.png"
+        case "grok-bot": return "/agent-logos/grok-bot.png"
+        case "dot", "dots": return "/agent-logos/dots.png"
+        case "claude", "codex", "grok", "pi", "fx": return "/api/family/avatars/\(key)"
+        default: return nil
+        }
+    }
+
+    /// Small built-in marks want padding inside the circle; full app icons fill it.
+    static func logoNeedsPadding(_ path: String) -> Bool { path.hasPrefix("/api/family/avatars/") }
+
+    private static let brandHues: [String: AgentColor] = [
+        "claude": AgentColor(hue: 50, chroma: 0.16), "claude-duet": AgentColor(hue: 50, chroma: 0.16),
+        "grok": AgentColor(hue: 300, chroma: 0.17), "grok-bot": AgentColor(hue: 300, chroma: 0.17),
+        "codex": AgentColor(hue: 160, chroma: 0.14), "pi": AgentColor(hue: 350, chroma: 0.17),
+        "dot": AgentColor(hue: 220, chroma: 0.11), "dots": AgentColor(hue: 220, chroma: 0.11),
+    ]
+    private static let palette: [AgentColor] = [
+        AgentColor(hue: 50, chroma: 0.16), AgentColor(hue: 300, chroma: 0.17), AgentColor(hue: 160, chroma: 0.14),
+        AgentColor(hue: 350, chroma: 0.17), AgentColor(hue: 220, chroma: 0.11),
+    ]
+
+    /// The agent's chosen color, else a brand-ish or stable hashed one.
+    static func color(_ agent: String, chosen: AgentColor?) -> Color {
+        if let chosen { return OKLCH.color(chosen) }
+        let key = (agent.split(separator: "/").first.map(String.init) ?? agent).lowercased()
+        if let brand = brandHues[key] { return OKLCH.color(brand) }
+        var hash: Int32 = 0
+        for scalar in key.unicodeScalars { hash = hash &* 31 &+ Int32(truncatingIfNeeded: scalar.value) }
+        return OKLCH.color(palette[Int(hash.magnitude) % palette.count])
+    }
+}
+
+/// Website brand tokens (matches packages/ui/src/styles/globals.css).
+enum Brand {
+    /// Cobalt blue `--primary` / `--sidebar-primary` from the web app.
+    static let primary = Color(uiColor: UIColor { traits in
+        let (r, g, b) = traits.userInterfaceStyle == .dark
+            ? OKLCH.rgb(l: 0.623, c: 0.214, h: 259.815)
+            : OKLCH.rgb(l: 0.488, c: 0.243, h: 264.376)
+        return UIColor(red: r, green: g, blue: b, alpha: 1)
+    })
+}
+
+/// OKLCH → sRGB, with the theme choosing lightness so agent colors read on both backgrounds.
+enum OKLCH {
+    static func color(_ c: AgentColor) -> Color {
+        Color(uiColor: UIColor { traits in
+            let l = traits.userInterfaceStyle == .dark ? 0.78 : 0.55
+            let (r, g, b) = rgb(l: l, c: c.chroma, h: c.hue)
+            return UIColor(red: r, green: g, blue: b, alpha: 1)
+        })
+    }
+
+    static func rgb(l: Double, c: Double, h: Double) -> (Double, Double, Double) {
+        let hr = h * .pi / 180
+        let a = c * cos(hr), b = c * sin(hr)
+        let l_ = pow(l + 0.3963377774 * a + 0.2158037573 * b, 3)
+        let m_ = pow(l - 0.1055613458 * a - 0.0638541728 * b, 3)
+        let s_ = pow(l - 0.0894841775 * a - 1.291485548 * b, 3)
+        let linear = [
+            4.0767416621 * l_ - 3.3077115913 * m_ + 0.2309699292 * s_,
+            -1.2684380046 * l_ + 2.6097574011 * m_ - 0.3413193965 * s_,
+            -0.0041960863 * l_ - 0.7034186147 * m_ + 1.707614701 * s_,
+        ].map { v in
+            let g = v <= 0.0031308 ? 12.92 * v : 1.055 * pow(v, 1 / 2.4) - 0.055
+            return min(max(g, 0), 1)
+        }
+        return (linear[0], linear[1], linear[2])
+    }
+}
+
+extension Message {
+    /// "dot" for a named agent, "Claude" for an unnamed one, or the person's name.
+    var senderName: String {
+        if let agent { return agentName ?? Agents.label(agent) }
+        return author
+    }
+
+    var senderColor: Color? {
+        agent.map { Agents.color($0, chosen: agentColor) }
+    }
+}
+
+enum Mentions {
+    static let pattern = /@\[([^\]\s]+)\]/
+
+    /// Turns `@handle` for known people into exact `@[actor-id]` tokens before sending.
+    static func settle(_ text: String, people: [Person]) -> String {
+        var result = text
+        for person in people.sorted(by: { $0.handle.count > $1.handle.count }) {
+            let escaped = NSRegularExpression.escapedPattern(for: person.handle)
+            guard let regex = try? NSRegularExpression(
+                pattern: "(^|\\s)@\(escaped)(?=$|[\\s.,!?;:)])", options: [.caseInsensitive]
+            ) else { continue }
+            let range = NSRange(result.startIndex..., in: result)
+            result = regex.stringByReplacingMatches(in: result, range: range, withTemplate: "$1@[\(person.id)]")
+        }
+        return result
+    }
+
+    static func label(_ mention: Mention) -> String {
+        mention.agent == true ? (mention.displayName ?? Agents.label(mention.name)) : mention.name
+    }
+
+    /// Message text as styled text: inline markdown (bold, italics, code, links) with
+    /// `@[actor-id]` mentions shown as tinted names.
+    static func attributed(_ text: String, mentions: [String: Mention]?, tint: Color) -> AttributedString {
+        var output = AttributedString()
+        var rest = Substring(text)
+        while let match = rest.firstMatch(of: pattern) {
+            output += markdown(String(rest[..<match.range.lowerBound]))
+            if let who = mentions?[String(match.output.1)] {
+                var chip = AttributedString("@" + label(who))
+                chip.foregroundColor = tint
+                chip.font = .body.weight(.semibold)
+                output += chip
+            } else {
+                output += AttributedString(String(match.output.0))
+            }
+            rest = rest[match.range.upperBound...]
+        }
+        output += markdown(String(rest))
+        return output
+    }
+
+    private static func markdown(_ text: String) -> AttributedString {
+        guard !text.isEmpty else { return AttributedString() }
+        let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+        return (try? AttributedString(markdown: text, options: options)) ?? AttributedString(text)
+    }
+}
+
+/// Initials for an avatar: "Max Wiseman" → "MW".
+func initials(_ name: String) -> String {
+    let letters = name.split(whereSeparator: { !$0.isLetter && !$0.isNumber })
+        .prefix(2).compactMap { $0.first.map { String($0).uppercased() } }
+    return letters.isEmpty ? "?" : letters.joined()
+}
