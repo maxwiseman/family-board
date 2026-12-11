@@ -10,7 +10,7 @@ import {
 import { oauthClient, user } from "./auth";
 
 /**
- * How one member's agent (`claude`, `dots`, ...) presents itself: a display name and a
+ * How one member's agent (`claude`, `dots`, ...) presents itself: a display name, a color, and a
  * profile picture (a small image data URL), each set by the agent over MCP or by the member
  * in settings. The table keeps its original name, from when it only held pictures.
  */
@@ -22,6 +22,8 @@ export const agentProfile = pgTable(
 			.references(() => user.id, { onDelete: "cascade" }),
 		profile: text("profile").notNull(),
 		name: text("name"),
+		/** OKLCH hue and chroma, "264.1 0.18"; lightness is set per theme so it stays legible. */
+		color: text("color"),
 		image: text("image"),
 		updatedAt: timestamp("updated_at").defaultNow().notNull(),
 	},

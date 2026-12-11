@@ -1,0 +1,47 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "e1a1bfa2-5a2e-4f27-b883-6c3f43a6b103",
+  "prevIds": [
+    "9721abd5-5e80-4621-85d4-1e86351dcc29"
+  ],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "agent_avatar",
+        "color"
+      ],
+      "writes": [
+        "s|col|public.agent_avatar.color",
+        "n|col|public.agent_avatar.color",
+        "e|col|public.agent_avatar.color"
+      ],
+      "reads": [
+        "n|tbl|public.agent_avatar",
+        "n|sch|public"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "agent_avatar",
+        "name": "color",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    }
+  ]
+}

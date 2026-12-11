@@ -76,6 +76,11 @@ import { useRouter } from "next/navigation";
 import { type FormEvent, useRef, useState } from "react";
 import { toast } from "sonner";
 
+import {
+	agentColorCss,
+	agentColorToHex,
+	parseColorInput,
+} from "@/lib/agent-color";
 import { authClient } from "@/lib/auth-client";
 
 import {
@@ -97,6 +102,7 @@ type ConnectedAgent = {
 	profile: string;
 	avatar: string | null;
 	displayName: string | null;
+	color: { hue: number; chroma: number } | null;
 	connectedAt: string | null;
 	lastUsedAt: string | null;
 };
@@ -314,11 +320,27 @@ function ConnectedAssistants() {
 	const [picturing, setPicturing] = useState<string | null>(null);
 
 	const [renaming, setRenaming] = useState<ConnectedAgent | null>(null);
+	const [coloring, setColoring] = useState<ConnectedAgent | null>(null);
+	const [pickedColor, setPickedColor] = useState("#4f7cff");
+	const picked = parseColorInput(pickedColor);
+
+	async function saveColor(color: string | null) {
+		if (!coloring) return;
+		if (
+			await updateAgent(
+				coloring.profile,
+				{ color },
+				color ? "Color updated" : "Color reset",
+			)
+		) {
+			setColoring(null);
+		}
+	}
 	const [newName, setNewName] = useState("");
 
 	async function updateAgent(
 		profile: string,
-		changes: { name?: string | null; image?: string | null },
+		changes: { name?: string | null; image?: string | null; color?: string | null },
 		done: string,
 	) {
 		try {
@@ -436,14 +458,22 @@ function ConnectedAssistants() {
 										</Avatar>
 									</ItemMedia>
 									<ItemContent>
-										<ItemTitle>
+										<ItemTitle
+											style={
+												agent.color
+													? { color: agentColorCss(agent.color) }
+													: undefined
+											}
+										>
 											{agent.displayName ?? agentLabel(agent.profile)}
 										</ItemTitle>
 										<ItemDescription>
-											{agent.displayName
-												? `${agentLabel(agent.profile)} · `
-												: ""}
-											{agent.name}
+											{/* The app it connected through, once: "ChatGPT", not "ChatGPT · ChatGPT". */}
+											{agent.displayName &&
+											agentLabel(agent.profile).toLowerCase() !==
+												agent.name.toLowerCase()
+												? `${agentLabel(agent.profile)} · ${agent.name}`
+												: agent.name}
 											{formatDate(agent.connectedAt) &&
 												` · Connected ${formatDate(agent.connectedAt)}`}
 											{lastUsed && ` · Last used ${lastUsed}`}
@@ -471,6 +501,18 @@ function ConnectedAssistants() {
 														}}
 													>
 														Rename…
+													</DropdownMenuItem>
+													<DropdownMenuItem
+														onClick={() => {
+															setPickedColor(
+																agent.color
+																	? agentColorToHex(agent.color)
+																	: "#4f7cff",
+															);
+															setColoring(agent);
+														}}
+													>
+														Change color…
 													</DropdownMenuItem>
 													<DropdownMenuItem
 														onClick={() => {
@@ -527,6 +569,73 @@ function ConnectedAssistants() {
 				}}
 			/>
 			<Dialog
+				open={!!coloring}
+				onOpenChange={(open) => !open && setColoring(null)}
+			>
+				<DialogContent className="sm:max-w-md">
+					<DialogHeader>
+						<DialogTitle>
+							Color for{" "}
+							{coloring?.displayName ??
+								(coloring ? agentLabel(coloring.profile) : "")}
+						</DialogTitle>
+						<DialogDescription>
+							Its name shows in this color. The board adjusts the brightness for
+							light and dark mode so it's always readable. Your assistant can
+							also set this itself.
+						</DialogDescription>
+					</DialogHeader>
+					<Field data-invalid={!picked.ok || undefined}>
+						<FieldLabel htmlFor="agent-color">Color</FieldLabel>
+						<div className="flex items-center gap-3">
+							<input
+								id="agent-color"
+								type="color"
+								value={pickedColor}
+								onChange={(event) => setPickedColor(event.target.value)}
+								className="size-10 shrink-0 cursor-pointer rounded-lg border-0 bg-transparent p-0"
+							/>
+							<span
+								className="font-semibold"
+								style={
+									picked.ok ? { color: agentColorCss(picked.color) } : undefined
+								}
+							>
+								{coloring?.displayName ??
+									(coloring ? agentLabel(coloring.profile) : "")}
+							</span>
+						</div>
+						{!picked.ok && <FieldError>{picked.error}</FieldError>}
+					</Field>
+					<DialogFooter>
+						{coloring?.color && (
+							<Button
+								type="button"
+								variant="ghost"
+								className="sm:mr-auto"
+								onClick={() => void saveColor(null)}
+							>
+								Use default
+							</Button>
+						)}
+						<Button
+							type="button"
+							variant="outline"
+							onClick={() => setColoring(null)}
+						>
+							Cancel
+						</Button>
+						<Button
+							type="button"
+							disabled={!picked.ok}
+							onClick={() => void saveColor(pickedColor)}
+						>
+							Save
+						</Button>
+					</DialogFooter>
+				</DialogContent>
+			</Dialog>
+			<Dialog
 				open={!!renaming}
 				onOpenChange={(open) => !open && setRenaming(null)}
 			>
@@ -535,9 +644,10 @@ function ConnectedAssistants() {
 						<DialogHeader>
 							<DialogTitle>Rename {renaming?.name}</DialogTitle>
 							<DialogDescription>
-								Shows on its posts as "{newName.trim() || "Name"} ·{" "}
-								{renaming ? agentLabel(renaming.profile) : ""} via you". Leave
-								it empty to use{" "}
+								Shows on its posts as "{newName.trim() || "Name"} via you", with
+								"{newName.trim() || "Name"} from{" "}
+								{renaming ? agentLabel(renaming.profile) : ""}" when you hover
+								it. Leave it empty to use{" "}
 								{renaming ? agentLabel(renaming.profile) : "its own name"}. Your
 								assistant can also set this itself.
 							</DialogDescription>

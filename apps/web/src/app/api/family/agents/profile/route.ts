@@ -10,6 +10,7 @@ export const PUT = api(async (request, member) => {
 			profile: z.string().regex(/^[a-zA-Z][a-zA-Z0-9-]{0,63}$/),
 			name: z.string().nullable().optional(),
 			image: z.string().nullable().optional(),
+			color: z.string().max(100).nullable().optional(),
 		})
 		.parse(await request.json());
 	await setAgentProfile(member.id, profile, changes);

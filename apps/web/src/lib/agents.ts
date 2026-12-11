@@ -13,6 +13,7 @@ import { and, desc, eq, max, sql } from "drizzle-orm";
 
 import { db } from "@/services";
 
+import { parseStoredColor } from "./agent-color";
 import { agentProfileFor } from "./family-board";
 
 /** The assistants a member has connected over MCP: one per OAuth client they approved. */
@@ -42,6 +43,7 @@ export async function listAgents(userId: string) {
 		.select({
 			profile: agentProfile.profile,
 			name: agentProfile.name,
+			color: agentProfile.color,
 			hasImage: sql<boolean>`${agentProfile.image} is not null`,
 			updatedAt: agentProfile.updatedAt,
 		})
@@ -52,6 +54,7 @@ export async function listAgents(userId: string) {
 			row.profile,
 			{
 				displayName: row.name,
+				color: parseStoredColor(row.color) ?? null,
 				avatar: row.hasImage
 					? `/api/family/agent-avatars/${userId}/${encodeURIComponent(row.profile)}?v=${row.updatedAt.getTime()}`
 					: null,
@@ -65,6 +68,7 @@ export async function listAgents(userId: string) {
 			name: row.name || "Unnamed app",
 			profile,
 			displayName: custom.get(profile)?.displayName ?? null,
+			color: custom.get(profile)?.color ?? null,
 			avatar: custom.get(profile)?.avatar ?? null,
 			uri: row.uri,
 			scopes: row.scopes,

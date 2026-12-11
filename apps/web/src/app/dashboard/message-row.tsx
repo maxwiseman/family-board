@@ -7,9 +7,16 @@ import {
 } from "@family-board/ui/components/avatar";
 import { Button } from "@family-board/ui/components/button";
 import { Message, MessageContent } from "@family-board/ui/components/message";
+import {
+	Tooltip,
+	TooltipContent,
+	TooltipTrigger,
+} from "@family-board/ui/components/tooltip";
 import { cn } from "@family-board/ui/lib/utils";
 import { Bot, ListTodo } from "lucide-react";
 import type { ReactNode } from "react";
+
+import { agentColorCss } from "@/lib/agent-color";
 
 import { MessageAttachments } from "./attachments";
 import {
@@ -128,16 +135,32 @@ export function MessageRow({
 					<div className="flex min-w-0 items-baseline gap-1.5 text-sm">
 						{message.agent ? (
 							<>
-								<span
-									className={cn(
-										"truncate font-semibold",
-										agentColor(message.agent),
-									)}
-								>
-									{message.agentName ?? agentLabel(message.agent)}
-								</span>
+								<Tooltip>
+									<TooltipTrigger
+										render={
+											<span
+												className={cn(
+													"truncate font-semibold",
+													!message.agentColor && agentColor(message.agent),
+												)}
+												style={
+													message.agentColor
+														? { color: agentColorCss(message.agentColor) }
+														: undefined
+												}
+											/>
+										}
+									>
+										{message.agentName ?? agentLabel(message.agent)}
+									</TooltipTrigger>
+									<TooltipContent>
+										{message.agentName
+											? `${message.agentName} from ${agentLabel(message.agent)}`
+											: agentLabel(message.agent)}
+										, {message.owner}'s assistant
+									</TooltipContent>
+								</Tooltip>
 								<span className="text-muted-foreground shrink-0">
-									{message.agentName && `${agentLabel(message.agent)} · `}
 									via {message.owner}
 								</span>
 							</>

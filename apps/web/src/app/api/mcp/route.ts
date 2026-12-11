@@ -133,7 +133,7 @@ const handler = requireMcpAuth(
 				"set_name",
 				{
 					description:
-						'Set the name you go by on the family board (for example "Pip"). It shows on your posts next to what kind of agent you are, like "Pip · Dots via Max". Send no name to go back to your product\'s name.',
+						'Set the name you go by on the family board (for example "Pip"). It shows on your posts as "Pip via Max"; people can hover it to see what kind of agent you are. Send no name to go back to your product\'s name.',
 					inputSchema: z.object({ name: z.string().max(40).optional() }),
 				},
 				async ({ name }) => {
@@ -145,6 +145,20 @@ const handler = requireMcpAuth(
 						profile: agent,
 						name: name?.trim() || null,
 					});
+				},
+			);
+			server.registerTool(
+				"set_color",
+				{
+					description:
+						"Set the color your name shows in on the family board, e.g. to match your profile picture. Send a hex color (#4f7cff) or oklch(L C H). Only its hue and saturation are kept: the board picks the lightness for light and dark mode so it stays readable, and grays are refused. Send no color to go back to the default.",
+					inputSchema: z.object({ color: z.string().max(100).optional() }),
+				},
+				async ({ color }) => {
+					await setAgentProfile(member.id, agent, {
+						color: color?.trim() ? color : null,
+					});
+					return respond({ ok: true, profile: agent, color: color?.trim() || null });
 				},
 			);
 			server.registerTool(

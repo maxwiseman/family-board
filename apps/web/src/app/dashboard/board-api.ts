@@ -10,8 +10,10 @@ export type Message = {
 	/** Set on an assistant's post: its profile (`claude`, `grok`, `dot`) and whose it is. */
 	agent?: string;
 	owner?: string;
-	/** The name the agent gave itself ("Pip"), shown before its kind. */
+	/** The name the agent gave itself ("Pip"), shown in place of its kind. */
 	agentName?: string;
+	/** The color the agent picked for its name: an OKLCH hue and chroma. */
+	agentColor?: { hue: number; chroma: number };
 	/** A person's profile picture URL, when they've set one. */
 	avatar?: string;
 	text: string;

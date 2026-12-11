@@ -1,0 +1,1 @@
+ALTER TABLE "agent_avatar" ADD COLUMN "color" text;

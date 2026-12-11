@@ -21,6 +21,12 @@ import { z } from "zod";
 import { ENV } from "@/env.server";
 import { auth, db } from "@/services";
 
+import {
+	type AgentColor,
+	formatStoredColor,
+	parseColorInput,
+	parseStoredColor,
+} from "./agent-color";
 import { localBlob } from "./local-blob";
 import { enqueueBoardEvent } from "./mcp-events";
 
@@ -200,6 +206,7 @@ async function directory() {
 				userId: agentProfile.userId,
 				profile: agentProfile.profile,
 				name: agentProfile.name,
+				color: agentProfile.color,
 				hasImage: sql<boolean>`${agentProfile.image} is not null`,
 				updatedAt: agentProfile.updatedAt,
 			})
@@ -222,6 +229,7 @@ async function directory() {
 				`${row.userId}:${row.profile.toLowerCase()}`,
 				{
 					name: row.name ?? undefined,
+					color: parseStoredColor(row.color),
 					avatar: row.hasImage
 						? `/api/family/agent-avatars/${row.userId}/${encodeURIComponent(row.profile.toLowerCase())}?v=${row.updatedAt.getTime()}`
 						: undefined,
@@ -281,6 +289,7 @@ function message(m: MessageView, dir: Directory) {
 	let agent: string | undefined;
 	let owner: string | undefined;
 	let agentName: string | undefined;
+	let agentColor: AgentColor | undefined;
 	if (m.author?.via) {
 		// An agent's handle is `<owner handle>/<profile>`; its name is the profile's shown name.
 		const [ownerHandle = m.author.via.name, profile] =
@@ -294,6 +303,7 @@ function message(m: MessageView, dir: Directory) {
 			: undefined;
 		avatar = custom?.avatar;
 		agentName = custom?.name;
+		agentColor = custom?.color;
 		if (agentName) author = `${agentName} (${agent}) via ${owner}`;
 	} else if (m.author) {
 		const known = dir.byHandle.get(m.author.handle.toLowerCase());
@@ -317,6 +327,7 @@ function message(m: MessageView, dir: Directory) {
 		...(avatar ? { avatar } : {}),
 		...(agent ? { agent, owner } : {}),
 		...(agentName ? { agentName } : {}),
+		...(agentColor ? { agentColor } : {}),
 		text,
 		...(Object.keys(mentions).length > 0 ? { mentions } : {}),
 		attachments: m.deleted
@@ -376,10 +387,19 @@ const agentNameSchema = z
 export async function setAgentProfile(
 	userId: string,
 	profile: string,
-	changes: { name?: string | null; image?: string | null },
+	changes: { name?: string | null; image?: string | null; color?: string | null },
 ) {
 	const key = profile.toLowerCase().split("/")[0] ?? profile;
-	const update: { name?: string | null; image?: string | null } = {};
+	const update: { name?: string | null; image?: string | null; color?: string | null } = {};
+	if (changes.color !== undefined) {
+		if (changes.color === null) {
+			update.color = null;
+		} else {
+			const parsed = parseColorInput(changes.color);
+			if (!parsed.ok) throw new BoardRequestError(400, parsed.error);
+			update.color = formatStoredColor(parsed.color);
+		}
+	}
 	if (changes.name !== undefined) {
 		update.name =
 			changes.name === null ? null : agentNameSchema.parse(changes.name);
@@ -411,7 +431,14 @@ export async function setAgentProfile(
 	// Nothing left to remember: drop the row.
 	await db
 		.delete(agentProfile)
-		.where(and(where, isNull(agentProfile.name), isNull(agentProfile.image)));
+		.where(
+			and(
+				where,
+				isNull(agentProfile.name),
+				isNull(agentProfile.image),
+				isNull(agentProfile.color),
+			),
+		);
 }
 
 export const familyBoard = (
