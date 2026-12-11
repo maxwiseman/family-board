@@ -181,7 +181,7 @@ export function MessageRow({
 				)}
 			</MessageContent>
 			{(!message.deleted || onOpenThread || onMakeTask) && (
-				<div className="bg-popover pointer-events-none absolute top-1 right-2 z-10 flex items-center gap-0.5 rounded-xl border p-0.5 opacity-0 shadow-sm transition-opacity group-focus-within/row:pointer-events-auto group-focus-within/row:opacity-100 group-hover/row:pointer-events-auto group-hover/row:opacity-100 pointer-coarse:pointer-events-auto pointer-coarse:opacity-100">
+				<div className="bg-popover pointer-events-none absolute top-0 right-2 z-10 flex -translate-y-1/2 items-center gap-0.5 rounded-xl border p-0.5 opacity-0 shadow-sm transition-opacity group-focus-within/row:pointer-events-auto group-focus-within/row:opacity-100 group-hover/row:pointer-events-auto group-hover/row:opacity-100 pointer-coarse:pointer-events-auto pointer-coarse:top-1 pointer-coarse:translate-y-0 pointer-coarse:opacity-100">
 					{!message.deleted && <ReactionPicker {...reactions} />}
 					{onOpenThread && (
 						<Button

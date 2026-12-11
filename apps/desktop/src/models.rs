@@ -135,10 +135,13 @@ impl Reaction {
     }
 }
 
-pub const QUICK_REACTIONS: &[(&str, &str)] = &[
+pub const TOOLBAR_REACTIONS: &[(&str, &str)] = &[
     ("👍", "Thumbs up"),
     ("❤️", "Heart"),
     ("😂", "Laugh"),
+];
+
+pub const OTHER_REACTIONS: &[(&str, &str)] = &[
     ("🎉", "Celebrate"),
     ("👀", "Eyes"),
     ("✅", "Check"),

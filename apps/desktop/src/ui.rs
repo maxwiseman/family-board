@@ -11,7 +11,7 @@ struct ChannelDrag(String);
 
 use crate::avatars::agent_logo_pixels;
 use crate::models::{
-    LiveStatus, Message, Person, QUICK_REACTIONS, TASK_COLUMNS, TaskAction, TaskState, actor_label, agent_label,
+    LiveStatus, Message, Person, OTHER_REACTIONS, TASK_COLUMNS, TOOLBAR_REACTIONS, TaskAction, TaskState, actor_label, agent_label,
     expand_mentions, initials,
 };
 use crate::state::{ActiveModal, AppState, AuthPhase, MainView, SettingsTab};
@@ -1089,6 +1089,30 @@ fn message_row(
                 .border(1.0, th.border)
                 .shadow(4.0, 12.0, Color { r: 0.0, g: 0.0, b: 0.0, a: if th.dark { 0.4 } else { 0.12 } });
             if !msg.deleted && !s.reaction_pending.contains(&msg.id) {
+                for &(glyph, label) in TOOLBAR_REACTIONS {
+                    let mine = msg.reactions.iter().any(|reaction| {
+                        reaction.mine && reaction.glyph() == glyph
+                    });
+                    let action = if mine { "Remove" } else { "Add" };
+                    let help = format!("{action} {label} reaction");
+                    let id = msg.id.clone();
+                    action_bar = action_bar.child(
+                        el().key(format!("quick-reaction-{}-{glyph}", msg.id))
+                            .size(26.0, 26.0)
+                            .radius(6.0)
+                            .center()
+                            .fill(if mine { th.muted_soft } else { Color::TRANSPARENT })
+                            .hover(th.hover)
+                            .cursor(Cursor::Pointer)
+                            .label(help.clone())
+                            .help(help)
+                            .child(text(glyph).font(kit.ty.ui).color(th.foreground))
+                            .on_press(move |s: &mut AppState, tx: &mut Tx| {
+                                tx.instant();
+                                s.set_reaction(id.clone(), glyph.into(), mine);
+                            }),
+                    );
+                }
                 let id = msg.id.clone();
                 action_bar = action_bar.child(
                     el().key(format!("msg-react-btn-{}", msg.id))
@@ -1145,7 +1169,8 @@ fn message_row(
             wrapper = wrapper.child(
                 row()
                     .key(format!("msg-actions-pos-{}", msg.id))
-                    .absolute(0.0, -10.0)
+                    // The 34-point toolbar straddles the row’s top edge.
+                    .absolute(0.0, -17.0)
                     .w_full()
                     .pr(12.0)
                     .justify_end()
@@ -2488,7 +2513,7 @@ fn modal_overlay(s: &AppState, th: &BoardTheme, kit: &Kit) -> El {
         );
     if let ActiveModal::React { id } = &s.modal {
         let mut quick = row().w_full().flex_wrap().gap(5.0);
-        for &(glyph, name) in QUICK_REACTIONS {
+        for &(glyph, name) in TOOLBAR_REACTIONS.iter().chain(OTHER_REACTIONS) {
             let id = id.clone();
             quick = quick.child(
                 el().key(format!("reaction-option-{glyph}"))
@@ -2607,6 +2632,18 @@ mod reaction_ui_tests {
         runtime.pointer_move(x, y);
         runtime.frame(0.016);
         assert!(runtime.find("msg-reply-btn-7").is_some());
+        let (toolbar, _) = runtime.presented("msg-actions-7").unwrap();
+        let (message, _) = runtime.presented("msg-inner-7").unwrap();
+        assert!((toolbar[1] + toolbar[3] / 2.0 - message[1]).abs() < 2.0);
+        let (thumb_x, _) = runtime.find("quick-reaction-7-👍").unwrap();
+        let (heart_x, _) = runtime.find("quick-reaction-7-❤️").unwrap();
+        let (laugh_x, _) = runtime.find("quick-reaction-7-😂").unwrap();
+        let (picker_x, _) = runtime.find("msg-react-btn-7").unwrap();
+        assert!(thumb_x < heart_x && heart_x < laugh_x && laugh_x < picker_x);
+        runtime.click("quick-reaction-7-👍");
+        assert!(runtime.find("reaction-7-thumbs_up").is_some());
+        runtime.click("quick-reaction-7-👍");
+        assert!(runtime.find("reactions-7").is_none());
         runtime.click("msg-react-btn-7");
         runtime.click("reaction-option-🎉");
         assert!(runtime.find("reaction-7-🎉").is_some());

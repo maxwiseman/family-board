@@ -618,7 +618,7 @@ function ThreadFeed({
 		<MessageScrollerProvider autoScroll defaultScrollPosition="end">
 			<MessageScroller className="flex-1">
 				<MessageScrollerViewport>
-					<MessageScrollerContent className="gap-0 px-2 pb-4">
+					<MessageScrollerContent className="gap-0 px-2 pt-3 pb-4">
 						{error && (
 							<MessageScrollerItem className="px-3 pt-2">
 								<ErrorAlert error={error} onRetry={onRetry} />

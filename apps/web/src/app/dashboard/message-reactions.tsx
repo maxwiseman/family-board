@@ -2,24 +2,24 @@
 
 import { Button } from "@family-board/ui/components/button";
 import {
-	Dialog,
-	DialogContent,
-	DialogDescription,
-	DialogHeader,
-	DialogTitle,
-} from "@family-board/ui/components/dialog";
-import {
-	DropdownMenu,
-	DropdownMenuContent,
-	DropdownMenuItem,
-	DropdownMenuTrigger,
-} from "@family-board/ui/components/dropdown-menu";
-import { Input } from "@family-board/ui/components/input";
+	Popover,
+	PopoverContent,
+	PopoverTitle,
+	PopoverTrigger,
+} from "@family-board/ui/components/popover";
 import { SmilePlus } from "lucide-react";
+import dynamic from "next/dynamic";
 import { useState } from "react";
 import { toast } from "sonner";
 import { emojiFor, REACTION_OPTIONS } from "@/lib/reactions";
 import { invalidateBoard, type Message, request } from "./board-api";
+
+const EmojiPicker = dynamic(() => import("emoji-picker-react"), {
+	ssr: false,
+	loading: () => (
+		<p className="text-muted-foreground p-4 text-sm">Loading emoji…</p>
+	),
+});
 
 export function useMessageReactions(message: Message) {
 	const [pending, setPending] = useState(false);
@@ -100,116 +100,79 @@ export function ReactionPicker({
 	pending,
 	reactions,
 	toggle,
-	change,
 }: ReactionControls) {
-	const [customOpen, setCustomOpen] = useState(false);
-	const [custom, setCustom] = useState("");
-	const [error, setError] = useState("");
-	const options = [
-		...REACTION_OPTIONS,
-		...reactions
-			.filter(
-				(reaction) =>
-					!REACTION_OPTIONS.some(({ kind }) => kind === reaction.kind),
-			)
-			.map(({ kind, emoji }) => ({
-				kind,
-				emoji: emoji ?? emojiFor(kind),
-				label: emoji ?? emojiFor(kind),
-			})),
-	];
+	const [open, setOpen] = useState(false);
+	const quick = REACTION_OPTIONS.filter(
+		({ kind }) => kind === "thumbs_up" || kind === "heart" || kind === "😂",
+	);
 	return (
 		<>
-			<DropdownMenu>
-				<DropdownMenuTrigger
+			{quick.map(({ kind, emoji, label }) => (
+				<Button
+					key={kind}
+					type="button"
+					size="icon-sm"
+					variant="ghost"
+					className="aria-pressed:bg-accent text-base pointer-coarse:hidden"
+					title={label}
+					aria-label={label}
+					aria-pressed={reactions.some(
+						(reaction) => reaction.kind === kind && reaction.mine,
+					)}
+					disabled={pending}
+					onClick={() => toggle(kind)}
+				>
+					<span aria-hidden="true">{emoji}</span>
+				</Button>
+			))}
+			<Popover open={open} onOpenChange={setOpen}>
+				<PopoverTrigger
 					render={<Button size="icon-sm" variant="ghost" />}
-					aria-label="Add or remove a reaction"
-					title="Add reaction"
+					aria-label="Choose emoji reaction"
+					title="Choose emoji"
 					disabled={pending}
 				>
 					<SmilePlus />
-				</DropdownMenuTrigger>
-				<DropdownMenuContent align="end">
-					{options.map(({ kind, emoji, label }) => {
-						const reaction = reactions.find((r) => r.kind === kind);
-						return (
-							<DropdownMenuItem
-								key={kind}
-								onClick={(event) => {
-									event.stopPropagation();
-									toggle(kind);
-								}}
-							>
-								<span aria-hidden="true">{emoji}</span>
-								<span className="flex min-w-0 flex-col">
-									<span>
-										{reaction?.mine ? "Remove" : "Add"} {label.toLowerCase()}
-									</span>
-									{reaction && (
-										<span className="text-muted-foreground text-xs">
-											{reaction.names.join(", ")}
-										</span>
-									)}
-								</span>
-							</DropdownMenuItem>
-						);
-					})}
-					<DropdownMenuItem
-						onClick={(event) => {
-							event.stopPropagation();
-							setCustom("");
-							setError("");
-							setCustomOpen(true);
-						}}
-					>
-						Choose another emoji…
-					</DropdownMenuItem>
-				</DropdownMenuContent>
-			</DropdownMenu>
-			<Dialog open={customOpen} onOpenChange={setCustomOpen}>
-				<DialogContent>
-					<DialogHeader>
-						<DialogTitle>Add an emoji reaction</DialogTitle>
-						<DialogDescription>
-							Use your device’s emoji keyboard or paste one emoji.
-						</DialogDescription>
-					</DialogHeader>
-					<form
-						className="flex flex-col gap-2"
-						onSubmit={async (event) => {
-							event.preventDefault();
-							event.stopPropagation();
-							setError("");
-							try {
-								await change(custom, false);
-								setCustomOpen(false);
-							} catch (error) {
-								setError(
-									error instanceof Error
-										? error.message
-										: "Couldn’t add reaction.",
+				</PopoverTrigger>
+				<PopoverContent className="w-[min(22rem,calc(100vw-1rem))] overflow-hidden">
+					<PopoverTitle className="sr-only">Choose emoji reaction</PopoverTitle>
+					{open && (
+						<EmojiPicker
+							className="board-emoji-picker"
+							cssLayer="epr"
+							emojiStyle="native"
+							width="100%"
+							height="min(24rem, 55vh)"
+							labels={{
+								searchLabel: "Search emoji",
+								searchPlaceholder: "Search emoji",
+							}}
+							onEmojiClick={({ emoji }, event) => {
+								event.stopPropagation();
+								setOpen(false);
+								toggle(
+									REACTION_OPTIONS.find((option) => option.emoji === emoji)
+										?.kind ?? emoji,
 								);
-							}
-						}}
-					>
-						<Input
-							aria-label="Emoji"
-							placeholder="🙂"
-							value={custom}
-							maxLength={64}
-							onChange={(event) => setCustom(event.target.value)}
+							}}
 						/>
-						{error && (
-							<p role="alert" className="text-destructive text-xs">
-								{error}
-							</p>
-						)}
-						<Button type="submit" disabled={pending || !custom.trim()}>
-							Add reaction
-						</Button>
-					</form>
-				</DialogContent>
-			</Dialog>
+					)}
+					{reactions.length > 0 && (
+						<details className="border-t px-3 py-2 text-xs">
+							<summary className="text-muted-foreground cursor-pointer">
+								Who reacted
+							</summary>
+							<ul className="flex max-h-24 flex-col gap-1 overflow-y-auto pt-2">
+								{reactions.map(({ kind, emoji, names }) => (
+									<li key={kind}>
+										{emoji ?? emojiFor(kind)} {names.join(", ")}
+									</li>
+								))}
+							</ul>
+						</details>
+					)}
+				</PopoverContent>
+			</Popover>
 		</>
 	);
 }

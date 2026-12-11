@@ -1,2 +1,16 @@
 @import "@family-board/ui/globals.css";
 @import "streamdown/styles.css";
+
+/* Match the searchable emoji picker to the board's existing theme. */
+.board-emoji-picker {
+	--epr-bg-color: var(--popover);
+	--epr-category-label-bg-color: var(--popover);
+	--epr-text-color: var(--popover-foreground);
+	--epr-highlight-color: var(--primary);
+	--epr-hover-bg-color: var(--accent);
+	--epr-focus-bg-color: var(--accent);
+	--epr-picker-border-color: transparent;
+	--epr-search-input-bg-color: var(--muted);
+	--epr-search-border-color: var(--input);
+	--epr-search-border-color-active: var(--ring);
+}

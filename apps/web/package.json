@@ -28,6 +28,7 @@
     "babel-plugin-react-compiler": "^1.0.0",
     "better-auth": "catalog:",
     "drizzle-orm": "1.0.0-rc.6",
+    "emoji-picker-react": "5.1.5",
     "ipaddr.js": "^2.5.0",
     "lucide-react": "catalog:",
     "mcp-handler": "^2",
