@@ -175,6 +175,8 @@ struct TasksScreen: View {
                     } actions: {
                         Button("New Task") { showingNewTask = true }
                             .buttonStyle(.glassProminent)
+                            .tint(Brand.fill)
+                            .foregroundStyle(Brand.onFill)
                     }
                 }
             }

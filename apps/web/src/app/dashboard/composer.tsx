@@ -156,7 +156,7 @@ export function Composer({
 					onPick={mentions.pick}
 				/>
 			)}
-			<InputGroup className="border-border bg-background dark:border-input dark:bg-input/30 rounded-3xl shadow-xs">
+			<InputGroup className="board-composer border-border bg-background dark:border-input dark:bg-input/30 rounded-3xl shadow-xs">
 				{files.length > 0 && (
 					<InputGroupAddon align="block-start" className="p-0">
 						<PendingAttachments files={files} onRemove={removeFile} />

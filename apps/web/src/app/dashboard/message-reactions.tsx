@@ -88,7 +88,8 @@ export function ReactionBadges({
 								<Button
 									type="button"
 									size="xs"
-									variant={reaction.mine ? "default" : "outline"}
+									variant="outline"
+									className="board-reaction"
 									aria-label={`${label}: ${names}`}
 									aria-pressed={reaction.mine}
 									disabled={pending}
@@ -124,7 +125,7 @@ export function ReactionPicker({
 					type="button"
 					size="icon-sm"
 					variant="ghost"
-					className="aria-pressed:bg-accent text-base pointer-coarse:hidden"
+					className="board-reaction text-base pointer-coarse:hidden"
 					title={label}
 					aria-label={label}
 					aria-pressed={reactions.some(

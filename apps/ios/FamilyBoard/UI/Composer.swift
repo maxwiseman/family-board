@@ -57,6 +57,7 @@ struct Composer: View {
                     HStack(alignment: .bottom, spacing: 6) {
                         TextField(placeholder, text: $text, axis: .vertical)
                             .lineLimit(1...6)
+                            .tint(.primary)
                             .focused($focused)
                             .padding(.vertical, 11)
                             .padding(.leading, 16)

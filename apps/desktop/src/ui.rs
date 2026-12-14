@@ -971,15 +971,15 @@ fn message_reactions(msg: &Message, s: &AppState, th: &BoardTheme, kit: &Kit) ->
             .h(25.0)
             .radius(9.0)
             .center()
-            .fill(if mine { th.primary } else { Color::TRANSPARENT })
+            .fill(if mine { th.primary_bright.alpha(0.12) } else { Color::TRANSPARENT })
             .border(1.0, if mine { th.primary_bright } else { th.border })
             .label(help.clone())
             .help(help)
-            .child(text(caption).font(kit.ty.small_medium).color(if mine { th.primary_fg } else { th.foreground }));
+            .child(text(caption).font(kit.ty.small_medium).color(th.foreground));
         if !pending {
             let id = msg.id.clone();
             let kind = reaction.kind.clone();
-            button = button.hover(th.hover).cursor(Cursor::Pointer)
+            button = button.hover(if mine { th.primary_bright.alpha(0.18) } else { th.hover }).cursor(Cursor::Pointer)
                 .on_press(move |s: &mut AppState, tx: &mut Tx| {
                     tx.instant();
                     s.set_reaction(id.clone(), kind.clone(), mine);
@@ -1202,8 +1202,9 @@ fn message_row(
                             .size(26.0, 26.0)
                             .radius(6.0)
                             .center()
-                            .fill(if mine { th.muted_soft } else { Color::TRANSPARENT })
-                            .hover(th.hover)
+                            .fill(if mine { th.primary_bright.alpha(0.12) } else { Color::TRANSPARENT })
+                            .border(1.0, if mine { th.primary_bright } else { Color::TRANSPARENT })
+                            .hover(if mine { th.primary_bright.alpha(0.18) } else { th.hover })
                             .cursor(Cursor::Pointer)
                             .label(help.clone())
                             .help(help)

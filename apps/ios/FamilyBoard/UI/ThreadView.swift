@@ -230,6 +230,8 @@ struct TaskDetailCard: View {
                         case .unblock:
                             Button("Unblock", systemImage: "play.fill") { onAction(.unblock) }
                                 .buttonStyle(.glassProminent)
+                                .tint(Brand.fill)
+                                .foregroundStyle(Brand.onFill)
                                 .controlSize(.small)
                                 .disabled(busy)
                         case .reopen:

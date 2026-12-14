@@ -78,8 +78,8 @@ enum Agents {
 /// Website brand tokens (matches packages/ui/src/styles/globals.css).
 enum Brand {
     static let primary = adaptive(light: 0x0063c7, dark: 0x409cff)
-    static let fill = adaptive(light: 0x0069d3, dark: 0x409cff)
-    static let onFill = adaptive(light: 0xffffff, dark: 0x101820)
+    static let fill = adaptive(light: 0x3566f0, dark: 0x3566f0)
+    static let onFill = Color.white
     static let mentionFill = adaptive(light: 0xe7f0fa, dark: 0x1b2d40)
 
     private static func adaptive(light: UInt32, dark: UInt32) -> Color {

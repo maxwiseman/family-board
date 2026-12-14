@@ -197,13 +197,13 @@ struct MessageRow: View {
                             .padding(.horizontal, 8)
                             .padding(.vertical, 5)
                             .background(
-                                reaction.mine ? Brand.primary.opacity(0.24) : Color.secondary.opacity(0.1),
+                                reaction.mine ? Brand.primary.opacity(0.12) : Color.secondary.opacity(0.1),
                                 in: .capsule
                             )
                             .overlay {
                                 Capsule().strokeBorder(
                                     reaction.mine ? Brand.primary : Color.clear,
-                                    lineWidth: 1.5
+                                    lineWidth: 1
                                 )
                             }
                     }

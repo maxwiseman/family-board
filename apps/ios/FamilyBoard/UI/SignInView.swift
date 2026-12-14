@@ -62,6 +62,8 @@ struct SignInView: View {
                         .frame(maxWidth: .infinity, minHeight: 28)
                     }
                     .buttonStyle(.glassProminent)
+                    .tint(Brand.fill)
+                    .foregroundStyle(Brand.onFill)
                     .controlSize(.large)
                     .disabled(email.isEmpty || password.isEmpty || working)
 

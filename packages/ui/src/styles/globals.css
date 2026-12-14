@@ -14,7 +14,7 @@
   --card-foreground: oklch(0.145 0 0);
   --popover: oklch(1 0 0);
   --popover-foreground: oklch(0.145 0 0);
-  --primary: #0069d3;
+  --primary: #3566f0;
   --primary-foreground: #ffffff;
   --brand-ink: #0063c7;
   --brand-mention-fill: #e7f0fa;
@@ -57,8 +57,8 @@
   --card-foreground: oklch(0.985 0 0);
   --popover: oklch(0.205 0 0);
   --popover-foreground: oklch(0.985 0 0);
-  --primary: #409cff;
-  --primary-foreground: #101820;
+  --primary: #3566f0;
+  --primary-foreground: #ffffff;
   --brand-ink: #409cff;
   --brand-mention-fill: #1b2d40;
   --secondary: oklch(0.274 0.006 286.033);
@@ -164,4 +164,20 @@
 .dark .agent-mention {
   color: oklch(0.87 var(--mention-chroma) var(--mention-hue));
   background-color: oklch(0.29 min(0.075, var(--mention-chroma)) var(--mention-hue));
+}
+
+/* Keep the composer's focus visible but neutral, without changing other focus rings. */
+.board-composer {
+  --ring: var(--muted-foreground);
+}
+
+/* The selected state is a tint and outline, not a filled primary action. */
+.board-reaction[aria-pressed="true"] {
+  border-color: var(--brand-ink);
+  background-color: color-mix(in srgb, var(--brand-ink) 12%, transparent);
+  color: var(--foreground);
+}
+
+.board-reaction[aria-pressed="true"]:hover:not(:disabled) {
+  background-color: color-mix(in srgb, var(--brand-ink) 18%, transparent);
 }
