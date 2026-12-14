@@ -17,9 +17,9 @@ struct SettingsScreen: View {
                     HStack(spacing: 14) {
                         Text(initials(store.me.name))
                             .font(.title3.weight(.semibold))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(Brand.onFill)
                             .frame(width: 52, height: 52)
-                            .background(Brand.primary.gradient, in: .circle)
+                            .background(Brand.fill.gradient, in: .circle)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(store.me.name).font(.headline)
                             Text(store.me.email).font(.subheadline).foregroundStyle(.secondary)

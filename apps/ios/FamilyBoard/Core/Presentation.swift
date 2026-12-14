@@ -77,13 +77,22 @@ enum Agents {
 
 /// Website brand tokens (matches packages/ui/src/styles/globals.css).
 enum Brand {
-    /// Cobalt blue `--primary` / `--sidebar-primary` from the web app.
-    static let primary = Color(uiColor: UIColor { traits in
-        let (r, g, b) = traits.userInterfaceStyle == .dark
-            ? OKLCH.rgb(l: 0.623, c: 0.214, h: 259.815)
-            : OKLCH.rgb(l: 0.488, c: 0.243, h: 264.376)
-        return UIColor(red: r, green: g, blue: b, alpha: 1)
-    })
+    static let primary = adaptive(light: 0x0063c7, dark: 0x409cff)
+    static let fill = adaptive(light: 0x0069d3, dark: 0x409cff)
+    static let onFill = adaptive(light: 0xffffff, dark: 0x101820)
+    static let mentionFill = adaptive(light: 0xe7f0fa, dark: 0x1b2d40)
+
+    private static func adaptive(light: UInt32, dark: UInt32) -> Color {
+        Color(uiColor: UIColor { traits in
+            let hex = traits.userInterfaceStyle == .dark ? dark : light
+            return UIColor(
+                red: Double((hex >> 16) & 0xff) / 255,
+                green: Double((hex >> 8) & 0xff) / 255,
+                blue: Double(hex & 0xff) / 255,
+                alpha: 1
+            )
+        })
+    }
 }
 
 /// OKLCH → sRGB, with the theme choosing lightness so agent colors read on both backgrounds.
@@ -172,7 +181,7 @@ enum Mentions {
     static func messageText(_ text: String, mentions: [String: Mention]?, dark: Bool) -> Text {
         // Leave ordinary messages and mentions on the established attributed-text path.
         guard mentions?.values.contains(where: { $0.agent == true }) == true else {
-            return Text(attributed(text, mentions: mentions, tint: .accentColor))
+            return Text(attributed(text, mentions: mentions, tint: Brand.primary))
         }
         var output = Text(verbatim: "")
         var rest = Substring(text)
@@ -182,17 +191,25 @@ enum Mentions {
             let id = String(match.output.1)
             if let who = mentions?[id] {
                 if who.agent == true {
-                    let color = who.agentColor ?? AgentColor(hue: 262, chroma: 0.17)
-                    let fg = OKLCH.rgb(l: dark ? 0.87 : 0.39, c: color.chroma, h: color.hue)
-                    let bg = OKLCH.rgb(l: dark ? 0.29 : 0.93, c: min(dark ? 0.075 : 0.045, color.chroma), h: color.hue)
+                    let ink: Color
+                    let fill: Color
+                    if let color = who.agentColor {
+                        let fg = OKLCH.rgb(l: dark ? 0.87 : 0.39, c: color.chroma, h: color.hue)
+                        let bg = OKLCH.rgb(l: dark ? 0.29 : 0.93, c: min(dark ? 0.075 : 0.045, color.chroma), h: color.hue)
+                        ink = Color(red: fg.0, green: fg.1, blue: fg.2)
+                        fill = Color(red: bg.0, green: bg.1, blue: bg.2)
+                    } else {
+                        ink = Brand.primary
+                        fill = Brand.mentionFill
+                    }
                     var attributed = AttributedString("\u{2009}@" + label(who) + "\u{2009}")
                     attributed.link = mentionURL(id)
-                    attributed.foregroundColor = Color(red: fg.0, green: fg.1, blue: fg.2)
+                    attributed.foregroundColor = ink
                     chip = Text(attributed)
                         .font(.body.weight(.semibold))
-                        .customAttribute(AgentMentionFill(color: Color(red: bg.0, green: bg.1, blue: bg.2)))
+                        .customAttribute(AgentMentionFill(color: fill))
                 } else {
-                    chip = Text(verbatim: "@" + label(who)).font(.body.weight(.semibold)).foregroundColor(.accentColor)
+                    chip = Text(verbatim: "@" + label(who)).font(.body.weight(.semibold)).foregroundColor(Brand.primary)
                 }
             } else {
                 chip = Text(verbatim: String(match.output.0))
@@ -216,7 +233,13 @@ enum Mentions {
     private static func markdown(_ text: String) -> AttributedString {
         guard !text.isEmpty else { return AttributedString() }
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        return (try? AttributedString(markdown: text, options: options)) ?? AttributedString(text)
+        var attributed = (try? AttributedString(markdown: text, options: options)) ?? AttributedString(text)
+        let linkRanges = attributed.runs.filter { $0.link != nil }.map(\.range)
+        for range in linkRanges {
+            attributed[range].foregroundColor = Brand.primary
+            attributed[range].underlineStyle = .single
+        }
+        return attributed
     }
 }
 

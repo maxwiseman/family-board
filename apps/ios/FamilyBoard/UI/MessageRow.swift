@@ -25,10 +25,10 @@ struct MessageRow: View {
                 let progress = min(swipeOffset / replyThreshold, 1)
                 Image(systemName: "arrowshape.turn.up.left.fill")
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(swipeTriggered ? .white : Brand.primary)
+                    .foregroundStyle(swipeTriggered ? Brand.onFill : Brand.primary)
                     .frame(width: 32, height: 32)
                     .background(
-                        Circle().fill(swipeTriggered ? Brand.primary : Brand.primary.opacity(0.14))
+                        Circle().fill(swipeTriggered ? Brand.fill : Brand.primary.opacity(0.14))
                     )
                     .scaleEffect(0.65 + 0.35 * progress)
                     .opacity(Double(progress))

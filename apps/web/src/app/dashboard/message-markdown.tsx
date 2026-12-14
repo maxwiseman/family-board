@@ -94,9 +94,7 @@ export function MessageMarkdown({
 				const label = `@${mentionLabel(who)}`;
 				const className = cn(
 					"rounded-md px-1 font-medium",
-					color
-						? "agent-mention"
-						: "bg-sidebar-primary/15 text-sidebar-primary",
+					color ? "agent-mention" : "bg-brand-mention-fill text-brand-ink",
 				);
 				if (!who.agent) return <span className={className}>{label}</span>;
 				return (
@@ -129,7 +127,7 @@ export function MessageMarkdown({
 				<a
 					href={href}
 					className={cn(
-						"text-sidebar-primary font-medium underline underline-offset-2",
+						"text-brand-ink font-medium underline underline-offset-2",
 						className,
 					)}
 					{...(external

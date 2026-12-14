@@ -125,12 +125,12 @@ struct TasksScreen: View {
                                             Button("Unblock", systemImage: "play.fill") {
                                                 run(.unblock, on: message)
                                             }
-                                            .tint(.blue)
+                                            .tint(Brand.primary)
                                         } else if state == .failed {
                                             Button("Reopen", systemImage: "arrow.uturn.backward") {
                                                 run(.reopen, on: message)
                                             }
-                                            .tint(.blue)
+                                            .tint(Brand.primary)
                                         }
                                     }
                                 }
@@ -296,7 +296,7 @@ private struct TaskRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(Mentions.attributed(message.text, mentions: message.mentions, tint: .accentColor))
+            Text(Mentions.attributed(message.text, mentions: message.mentions, tint: Brand.primary))
                 .font(.body)
                 .lineLimit(3)
 

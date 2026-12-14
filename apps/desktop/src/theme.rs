@@ -1,4 +1,5 @@
-use rune::{Color, Icon, oklch, oklcha};
+use rune::{Color, Icon, color::hex, oklch, oklcha};
+use rune_kit::Kit;
 
 use crate::models::AgentColor;
 
@@ -19,6 +20,7 @@ pub struct BoardTheme {
     pub primary: Color,
     pub primary_bright: Color,
     pub primary_fg: Color,
+    pub mention_fill: Color,
     pub border: Color,
     pub input_border: Color,
     pub hover: Color,
@@ -45,9 +47,10 @@ impl BoardTheme {
                 muted: oklch(0.28, 0.0, 0.0),
                 muted_soft: oklcha(0.28, 0.0, 0.0, 0.52),
                 muted_fg: oklch(0.72, 0.0, 0.0),
-                primary: oklch(0.50, 0.214, 262.0),
-                primary_bright: oklch(0.64, 0.214, 259.815),
-                primary_fg: oklch(0.97, 0.014, 254.604),
+                primary: hex("#409cff").expect("valid brand fill"),
+                primary_bright: hex("#409cff").expect("valid brand ink"),
+                primary_fg: hex("#101820").expect("valid on-fill ink"),
+                mention_fill: hex("#1b2d40").expect("valid mention fill"),
                 border: oklcha(1.0, 0.0, 0.0, 0.10),
                 input_border: oklcha(1.0, 0.0, 0.0, 0.16),
                 hover: oklcha(1.0, 0.0, 0.0, 0.06),
@@ -71,9 +74,10 @@ impl BoardTheme {
                 muted: oklch(0.962, 0.0, 0.0),
                 muted_soft: oklch(0.972, 0.0, 0.0),
                 muted_fg: oklch(0.556, 0.0, 0.0),
-                primary: oklch(0.488, 0.243, 264.376),
-                primary_bright: oklch(0.546, 0.245, 262.881),
-                primary_fg: oklch(0.97, 0.014, 254.604),
+                primary: hex("#0069d3").expect("valid brand fill"),
+                primary_bright: hex("#0063c7").expect("valid brand ink"),
+                primary_fg: Color::WHITE,
+                mention_fill: hex("#e7f0fa").expect("valid mention fill"),
                 border: oklch(0.922, 0.0, 0.0),
                 input_border: oklch(0.90, 0.0, 0.0),
                 hover: oklcha(0.145, 0.0, 0.0, 0.04),
@@ -85,6 +89,18 @@ impl BoardTheme {
                 scrim: oklcha(0.0, 0.0, 0.0, 0.35),
             }
         }
+    }
+
+    pub fn kit(&self) -> Kit {
+        let mut kit = Kit::neutral(self.dark);
+        kit.c.bg_accent = self.primary;
+        kit.c.text_accent = self.primary_bright;
+        kit.roles.link = Some(self.primary_bright);
+        kit.c.icon_accent = self.primary_bright;
+        kit.c.border_focus = self.primary_bright;
+        kit.c.submit_fg = self.primary_fg;
+        kit.c.submit_icon = self.primary_fg;
+        kit
     }
 
     pub fn agent_color(&self, agent: &str, chosen: Option<AgentColor>) -> Color {

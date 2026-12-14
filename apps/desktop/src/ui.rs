@@ -24,7 +24,7 @@ use crate::theme::{
 pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     let dark = cx.system_dark();
     let th = BoardTheme::new(dark);
-    let kit = Kit::neutral(dark);
+    let kit = th.kit();
 
     let root = match &s.auth {
         AuthPhase::Restoring => col()
@@ -1052,11 +1052,15 @@ fn message_row(
         let mut markdown = Markdown::new(&rendered).selectable(true);
         if !mentions.is_empty() {
             let paint: Vec<_> = mentions.iter().map(|mention| {
-                let c = mention.agent_color.unwrap_or(crate::models::AgentColor { chroma: 0.17, hue: 262.0 });
-                let (l, fill, fill_chroma) = if th.dark { (0.87, 0.29, 0.075_f32) } else { (0.39, 0.93, 0.045_f32) };
+                let (ink, fill) = if let Some(c) = mention.agent_color {
+                    let (l, fill, fill_chroma) = if th.dark { (0.87, 0.29, 0.075_f32) } else { (0.39, 0.93, 0.045_f32) };
+                    (rune::oklch(l, c.chroma, c.hue), rune::oklch(fill, c.chroma.min(fill_chroma), c.hue))
+                } else {
+                    (th.primary_bright, th.mention_fill)
+                };
                 rune::PillStyle::new()
-                    .fg(rune::oklch(l, c.chroma, c.hue))
-                    .bg(rune::oklch(fill, c.chroma.min(fill_chroma), c.hue))
+                    .fg(ink)
+                    .bg(fill)
                     .radius(5.0)
                     .pad_x(4.0)
             }).collect();

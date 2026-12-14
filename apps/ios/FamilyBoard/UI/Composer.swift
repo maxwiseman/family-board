@@ -63,16 +63,16 @@ struct Composer: View {
                         Button(action: submit) {
                             Group {
                                 if sending {
-                                    ProgressView().controlSize(.small).tint(.white)
+                                    ProgressView().controlSize(.small).tint(Brand.onFill)
                                 } else {
                                     Image(systemName: "arrow.up")
                                         .font(.subheadline.weight(.bold))
                                 }
                             }
-                            .foregroundStyle(canSend ? .white : .secondary)
+                            .foregroundStyle(canSend ? Brand.onFill : .secondary)
                             .frame(width: 32, height: 32)
                             .background(
-                                Circle().fill(canSend ? Brand.primary : Color.secondary.opacity(0.18))
+                                Circle().fill(canSend ? Brand.fill : Color.secondary.opacity(0.18))
                             )
                         }
                         .buttonStyle(.plain)

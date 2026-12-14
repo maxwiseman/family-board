@@ -19,9 +19,9 @@ struct SignInView: View {
                     VStack(spacing: 14) {
                         Image(systemName: "house.fill")
                             .font(.system(size: 30, weight: .semibold))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(Brand.onFill)
                             .frame(width: 68, height: 68)
-                            .background(Brand.primary.gradient, in: .rect(cornerRadius: 18))
+                            .background(Brand.fill.gradient, in: .rect(cornerRadius: 18))
                         Text("Family Board").font(.largeTitle.bold())
                         Text("Sign in to your family's board")
                             .foregroundStyle(.secondary)
