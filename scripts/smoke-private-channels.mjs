@@ -306,6 +306,49 @@ if (!process.env.PRIVATE_CHANNEL_SMOKE_SKIP_OAUTH) {
 		).canManage,
 		false,
 	);
+	const createTool = (memberIds) =>
+		tool(bobAgent, "create_private_channel", {
+			name: `Agent DM ${token}`,
+			memberIds,
+		});
+	const failed = (r) => r.result?.isError || r.error;
+	assert.ok(
+		failed(await createTool(["family:member:" + alice.id + "+chatgpt"])),
+	);
+	assert.ok(failed(await createTool(["family:member:missing-" + token])));
+	const creation = await createTool(["family:member:" + alice.id]);
+	assert.ok(!failed(creation), JSON.stringify(creation));
+	const agentChannel = JSON.parse(creation.result.content[0].text);
+	assert.match(agentChannel.path, /^private\/[a-f0-9]{32}$/);
+	assert.equal(agentChannel.private, true);
+	assert.equal(agentChannel.canManage, false);
+	const managePath =
+		"/channels?members=" + encodeURIComponent(agentChannel.path);
+	const { memberIds } = await ok(family(bob, managePath));
+	assert.deepEqual(new Set(memberIds), new Set([alice.id, bob.id]));
+	assert.ok((await channels(alice)).find((c) => c.path === agentChannel.path));
+	assert.ok(!(await channels(eve)).find((c) => c.path === agentChannel.path));
+	assert.ok(
+		!JSON.parse(
+			(await tool(eveAgent, "list_channels", {})).result.content[0].text,
+		).channels.some((c) => c.path === agentChannel.path),
+	);
+	await reject(family(alice, managePath));
+	const posted = await tool(bobAgent, "post_message", {
+		channel: agentChannel.path,
+		text: "Assistant private channel message",
+	});
+	assert.ok(!failed(posted), JSON.stringify(posted));
+	const { id: postedId } = JSON.parse(posted.result.content[0].text);
+	assert.equal((await ok(thread(alice, postedId))).message.id, postedId);
+	assert.ok(failed(await tool(eveAgent, "read_thread", { id: postedId })));
+	await reject(
+		family({ bearerOnly: true, bearer: bobAgent }, "/channels", {
+			method: "PATCH",
+			body: { path: agentChannel.path, memberIds: [eve.id] },
+		}),
+		[401, 403, 404],
+	);
 	const subscribeArgs = (name, args) => ({
 		name,
 		arguments: args,

@@ -8,6 +8,7 @@ import { ENV } from "@/env.server";
 import { hasConsent } from "@/lib/agents";
 import {
 	agentProfileFor,
+	boardServer,
 	familyBoard,
 	messageEditInput,
 	setAgentProfile,
@@ -19,7 +20,12 @@ import {
 	subscriptions,
 	webhookDelivery,
 } from "@/lib/mcp-events";
-import { canReadChannel } from "@/lib/private-channels";
+import { syncPrivateBoardGrant } from "@/lib/private-board-grants";
+import {
+	ChannelAccessError,
+	canReadChannel,
+	createPrivateChannel,
+} from "@/lib/private-channels";
 import { reactionSchema } from "@/lib/reaction-encoding";
 import { auth, db } from "@/services";
 
@@ -104,6 +110,50 @@ const handler = requireMcpAuth(
 					inputSchema: z.object({}),
 				},
 				async () => respond(await board.channels()),
+			);
+			server.registerTool(
+				"create_private_channel",
+				{
+					description:
+						"Create a new private Family Board channel owned by your authenticated human owner. Supply human IDs from list_people (the family:member: IDs without an agent suffix). Your owner is included automatically. Agents inherit their people's access, and only the human owner can change membership after creation. Use for authorized coordination and do not share sensitive details in the channel name.",
+					inputSchema: z.strictObject({
+						name: z.string().trim().min(1).max(56),
+						memberIds: z
+							.array(z.string().regex(/^family:member:[A-Za-z0-9_-]{1,200}$/))
+							.max(48),
+					}),
+				},
+				async ({ name, memberIds }) => {
+					try {
+						const channel = await createPrivateChannel(
+							member.id,
+							name,
+							memberIds.map((id) => id.slice("family:member:".length)),
+							(path, owner, members, previous) =>
+								syncPrivateBoardGrant(
+									boardServer,
+									path,
+									owner,
+									members,
+									previous,
+								),
+						);
+						return respond({ ...channel, canManage: false });
+					} catch (error) {
+						return {
+							isError: true,
+							content: [
+								{
+									type: "text" as const,
+									text:
+										error instanceof ChannelAccessError
+											? error.message
+											: "Could not create a private channel.",
+								},
+							],
+						};
+					}
+				},
 			);
 			server.registerTool(
 				"list_threads",

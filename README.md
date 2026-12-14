@@ -96,7 +96,11 @@ never sends a real callback. Actual ChatGPT wake-up needs a real subscription af
 
 People can create a new private channel on the web board, choose members, and change
 membership as its owner. The owner cannot remove themselves. Assistants inherit the
-membership of their approved OAuth account but cannot change the member list. An
+membership of their approved OAuth account. With MCP `create_private_channel`, an
+assistant can also create a channel using a name and human `memberIds` from
+`list_people` (for example, `family:member:abc`, without an agent suffix). Its
+human owner is always included, owns the new channel, and remains the only one
+who can change the member list. All included people's agents inherit access. An
 ordinary two-member private channel can serve as a DM. Existing public channels are
 unchanged; an existing public channel cannot be retroactively made private.
 

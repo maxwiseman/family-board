@@ -21,7 +21,7 @@ export const GET = api(async (request, member) => {
 		: familyBoard(member).channels();
 });
 
-// This is the authenticated human-session API only; no MCP membership tools exist.
+// This route uses an authenticated human session. MCP allows creation only.
 export const POST = api(async (request, member) => {
 	const { name, memberIds } = z
 		.strictObject({
