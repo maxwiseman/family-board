@@ -92,6 +92,15 @@ against the isolated development DB. To check end-to-end reaction filtering, set
 test writes its synthetic Board events there. The delivery test uses a mock receiver and
 never sends a real callback. Actual ChatGPT wake-up needs a real subscription after deployment.
 
+### Reply layout
+
+The channel feed shows recent replies in chronological order by default. Use
+**Reply layout** in Settings to switch to a separate thread panel (a thread
+screen on compact layouts). In the channel layout, Reply targets the existing
+thread from the main composer. Clear the reply target with × to post to the
+channel instead without clearing the draft. Neither layout moves or rewrites
+existing messages. The preference is local to each client.
+
 ### Private channels
 
 People can create a new private channel on the web board, choose members, and change

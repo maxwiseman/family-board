@@ -6,6 +6,7 @@ struct MessageRow: View {
     var compact = false
     var onOpenThread: (() -> Void)?
     var threadID: String?
+    var inlineReplyAction = false
     @State private var error: String?
     @State private var reactionBusy = false
     @State private var askingForEmoji = false
@@ -81,6 +82,10 @@ struct MessageRow: View {
                 SenderAvatar(message: message, size: 36)
             }
             VStack(alignment: .leading, spacing: 3) {
+                if let parent = message.replyTo {
+                    Label("In reply to \(parent.label)", systemImage: "arrowshape.turn.up.left")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 if !compact { header }
                 if !message.text.isEmpty {
                     BoardMessageText(text: message.text, mentions: message.mentions)
@@ -125,7 +130,7 @@ struct MessageRow: View {
         .padding(.bottom, 2)
         .contentShape(.rect)
         .contentShape(.contextMenuPreview, .rect(cornerRadius: 14))
-        .onTapGesture { onOpenThread?() }
+        .onTapGesture { if !inlineReplyAction { onOpenThread?() } }
         .alert("Add a reaction", isPresented: $askingForEmoji) {
             TextField("One emoji", text: $customEmoji)
                 .autocorrectionDisabled()
@@ -156,9 +161,9 @@ struct MessageRow: View {
                 .disabled(reactionBusy)
             }
             if let onOpenThread {
-                Button("Reply in Thread", systemImage: "arrowshape.turn.up.left", action: onOpenThread)
+                Button(inlineReplyAction ? "Reply" : "Reply in Thread", systemImage: "arrowshape.turn.up.left", action: onOpenThread)
             }
-            if message.task == nil {
+            if message.task == nil && threadID == nil && message.deleted != true {
                 Button("Make Task", systemImage: "checklist") {
                     Task { try? await store.makeTask(message) }
                 }

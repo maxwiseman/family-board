@@ -5,6 +5,7 @@ struct ThreadView: View {
     @Environment(BoardStore.self) private var store
     let threadID: String
     let channel: String
+    var embedded = false
 
     @State private var actionBusy = false
     @State private var actionError: String?
@@ -14,6 +15,26 @@ struct ThreadView: View {
     private var detail: Loadable<ThreadDetail> { store.thread(threadID) }
 
     var body: some View {
+        if embedded {
+            conversation
+        } else {
+            conversation
+                .navigationTitle("Thread")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar(.hidden, for: .tabBar)
+                .toolbar {
+                    ToolbarItemGroup(placement: .topBarTrailing) {
+                        if let root = detail.value?.message, root.task == nil {
+                            Button("Make Task", systemImage: "checklist") { makeTask(root) }
+                                .disabled(actionBusy)
+                        }
+                        LiveIndicator().padding(.horizontal, 4)
+                    }
+                }
+        }
+    }
+
+    private var conversation: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 if let thread = detail.value {
@@ -63,20 +84,6 @@ struct ThreadView: View {
         .safeAreaBar(edge: .bottom) {
             Composer(channel: channel, placeholder: "Reply in thread") { text, attachments in
                 try await store.send(text, channel: channel, thread: threadID, attachments: attachments)
-            }
-        }
-        .navigationTitle("Thread")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.hidden, for: .tabBar)
-        .toolbar {
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                if let root = detail.value?.message, root.task == nil {
-                    Button("Make Task", systemImage: "checklist") {
-                        makeTask(root)
-                    }
-                    .disabled(actionBusy)
-                }
-                LiveIndicator().padding(.horizontal, 4)
             }
         }
         .alert("Block Task", isPresented: $askingBlockReason) {

@@ -4,6 +4,7 @@ import SwiftUI
 struct SettingsScreen: View {
     @Environment(SessionStore.self) private var session
     @Environment(BoardStore.self) private var store
+    @AppStorage("familyBoard.inlineReplies") private var inlineReplies = true
     @State private var confirmingSignOut = false
 
     private var peopleOnly: [Person] { store.people.filter { $0.agent == nil } }
@@ -25,6 +26,13 @@ struct SettingsScreen: View {
                         }
                     }
                     .padding(.vertical, 4)
+                }
+
+                Section("Conversations") {
+                    Picker("Reply Layout", selection: $inlineReplies) {
+                        Text("In the Channel").tag(true)
+                        Text("Separate Thread").tag(false)
+                    }
                 }
 
                 Section("Connection") {

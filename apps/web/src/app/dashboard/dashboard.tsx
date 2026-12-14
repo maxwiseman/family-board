@@ -87,6 +87,7 @@ import { makeTask, TaskDetails } from "./tasks";
 import { TasksToolbar, TasksView } from "./tasks-view";
 
 const GROUP_WINDOW_MS = 5 * 60 * 1000;
+const REPLY_LAYOUT_KEY = "family-board:reply-layout";
 const CHANNEL_ORDER_KEY = "family-board:channel-order";
 
 export default function Dashboard({
@@ -99,6 +100,20 @@ export default function Dashboard({
 	const [settingsTab, setSettingsTab] = useState<SettingsTab>("profile");
 	const [taskChannel, setTaskChannel] = useState("");
 	const [selected, setSelected] = useState<string | null>(null);
+	const [inlineReplies, setInlineReplies] = useState(true);
+	const [composerFocus, setComposerFocus] = useState(0);
+	const [replyTarget, setReplyTarget] = useState<{
+		id: string;
+		label: string;
+	} | null>(null);
+	function changeReplyLayout(inline: boolean) {
+		setInlineReplies(inline);
+		setSelected(null);
+		setReplyTarget(null);
+		try {
+			localStorage.setItem(REPLY_LAYOUT_KEY, inline ? "inline" : "panel");
+		} catch {}
+	}
 	const [search, setSearch] = useState("");
 	const [revision, setRevision] = useState(0);
 	const [pending, setPending] = useState(false);
@@ -112,6 +127,8 @@ export default function Dashboard({
 
 	useEffect(() => {
 		try {
+			if (localStorage.getItem(REPLY_LAYOUT_KEY) === "panel")
+				setInlineReplies(false);
 			const raw = window.localStorage.getItem(CHANNEL_ORDER_KEY);
 			if (raw) {
 				const parsed = JSON.parse(raw);
@@ -132,7 +149,7 @@ export default function Dashboard({
 	);
 	const threadQuery = useBoardQuery<{ threads: Message[] }>(
 		view === "board"
-			? `/api/family/threads?channel=${encodeURIComponent(channel)}`
+			? `/api/family/threads?channel=${encodeURIComponent(channel)}${inlineReplies ? "&replies=inline" : ""}`
 			: null,
 		revision,
 	);
@@ -171,6 +188,7 @@ export default function Dashboard({
 		) {
 			setChannel("general");
 			setSelected(null);
+			setReplyTarget(null);
 		}
 		previouslyVisible.current = new Set(
 			channelQuery.data.channels.map((item) => item.path),
@@ -229,6 +247,7 @@ export default function Dashboard({
 	function selectChannel(path: string) {
 		if (pending) return;
 		setChannel(path);
+		setReplyTarget(null);
 		setView("board");
 		setSelected(null);
 		setSearch("");
@@ -244,29 +263,31 @@ export default function Dashboard({
 	async function post(
 		text: string,
 		attachments: string[],
-		asReply: boolean,
+		target: "thread" | "channel",
 	): Promise<boolean> {
 		if (pending) return false;
+		const replyId = target === "thread" ? selected : replyTarget?.id;
 		setPending(true);
 		setPostError(undefined);
 		try {
 			await request<{ id: string }>(
-				asReply && selected
-					? `/api/family/threads/${encodeURIComponent(selected)}`
+				replyId
+					? `/api/family/threads/${encodeURIComponent(replyId)}`
 					: "/api/family/threads",
 				{
 					method: "POST",
 					headers: { "Content-Type": "application/json" },
 					body: JSON.stringify(
-						asReply ? { text, attachments } : { channel, text, attachments },
+						replyId ? { text, attachments } : { channel, text, attachments },
 					),
 				},
 			);
+			if (target === "channel") setReplyTarget(null);
 			refresh();
 			return true;
 		} catch (error) {
 			setPostError({
-				target: asReply ? "thread" : "channel",
+				target,
 				message:
 					error instanceof Error
 						? error.message
@@ -404,6 +425,8 @@ export default function Dashboard({
 						<SettingsView
 							tab={settingsTab}
 							onTabChange={setSettingsTab}
+							inlineReplies={inlineReplies}
+							onReplyLayoutChange={changeReplyLayout}
 							user={{
 								name: session.user.name,
 								email: session.user.email,
@@ -433,12 +456,51 @@ export default function Dashboard({
 								searching={!!search.trim()}
 								loading={threadQuery.loading}
 								error={threadQuery.error}
-								selected={selected}
+								selected={selected ?? replyTarget?.id ?? null}
 								onRetry={refresh}
-								onOpenThread={openThread}
+								onOpenThread={(message) => {
+									if (!inlineReplies) {
+										openThread(message.id);
+										return;
+									}
+									if (pending) return;
+									const handle = message.replyTo
+										? message.replyTo.handle
+										: message.authorHandle;
+									setReplyTarget({
+										id: message.replyTo?.id ?? message.id,
+										label: handle
+											? `@${handle}`
+											: message.replyTo
+												? "an earlier message"
+												: message.author,
+									});
+									setPostError(undefined);
+									setComposerFocus((value) => value + 1);
+								}}
 							/>
+							{replyTarget && (
+								<div className="bg-muted mx-3 flex items-center justify-between gap-2 rounded-lg px-3 py-1 text-sm">
+									<span className="truncate">
+										Replying to <strong>{replyTarget.label}</strong>
+									</span>
+									<Button
+										size="icon-sm"
+										variant="ghost"
+										disabled={pending}
+										aria-label="Cancel reply"
+										onClick={() => {
+											setReplyTarget(null);
+											setComposerFocus((value) => value + 1);
+										}}
+									>
+										<X />
+									</Button>
+								</div>
+							)}
 							<Composer
 								key={`channel-${channel}`}
+								focusRequest={composerFocus}
 								channel={channel}
 								autoFocus
 								placeholder={`Message #${channelName}`}
@@ -448,7 +510,7 @@ export default function Dashboard({
 										? postError.message
 										: undefined
 								}
-								onPost={(text, files) => post(text, files, false)}
+								onPost={(text, files) => post(text, files, "channel")}
 							/>
 						</>
 					)}
@@ -523,7 +585,7 @@ export default function Dashboard({
 								error={
 									postError?.target === "thread" ? postError.message : undefined
 								}
-								onPost={(text, files) => post(text, files, true)}
+								onPost={(text, files) => post(text, files, "thread")}
 							/>
 						)}
 					</Panel>
@@ -580,7 +642,7 @@ function ChannelFeed({
 	error?: string;
 	selected: string | null;
 	onRetry: () => void;
-	onOpenThread: (id: string) => void;
+	onOpenThread: (message: Message) => void;
 }) {
 	if (loading) return <FeedSkeleton />;
 
@@ -634,6 +696,8 @@ function ChannelFeed({
 								dayKey(previous.createdAt) !== dayKey(message.createdAt);
 							const compact =
 								!searching &&
+								!message.replyTo &&
+								!previous?.replyTo &&
 								!newDay &&
 								previous?.author === message.author &&
 								!previous.replyCount &&
@@ -656,9 +720,13 @@ function ChannelFeed({
 										message={message}
 										compact={compact}
 										active={selected === message.id}
-										onOpenThread={() => onOpenThread(message.id)}
+										onOpenThread={
+											message.deleted ? undefined : () => onOpenThread(message)
+										}
 										onMakeTask={
-											message.task ? undefined : () => void makeTask(message)
+											message.task || message.replyTo
+												? undefined
+												: () => void makeTask(message)
 										}
 									/>
 								</MessageScrollerItem>

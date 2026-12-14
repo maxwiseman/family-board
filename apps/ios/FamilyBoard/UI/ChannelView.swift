@@ -3,14 +3,49 @@ import SwiftUI
 /// A channel's conversation, newest at the bottom, with the glass composer pinned below.
 struct ChannelView: View {
     @Environment(BoardStore.self) private var store
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @State private var panelThread: String?
+    @State private var focusRequest = 0
+    @AppStorage("familyBoard.inlineReplies") private var inlineReplies = true
+    @State private var replyTarget: (id: String, label: String)?
     let channel: String
     @Binding var path: [Route]
 
     var body: some View {
+        HStack(spacing: 0) {
+            channelConversation
+                .frame(maxWidth: .infinity)
+            if !inlineReplies, horizontalSizeClass == .regular, let panelThread {
+                Divider()
+                VStack(spacing: 0) {
+                    HStack {
+                        Text("Thread").font(.headline)
+                        Spacer()
+                        Button { self.panelThread = nil } label: {
+                            Image(systemName: "xmark")
+                        }
+                        .accessibilityLabel("Close thread")
+                    }
+                    .padding()
+                    ThreadView(threadID: panelThread, channel: channel, embedded: true)
+                        .id(panelThread)
+                }
+                .frame(idealWidth: 345, maxWidth: 380)
+            }
+        }
+        .navigationTitle("#\(store.channelName(channel))")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.hidden, for: .tabBar)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) { LiveIndicator().padding(.horizontal, 6) }
+        }
+    }
+
+    private var channelConversation: some View {
         let title = store.channelName(channel)
         let feed = store.feed(channel)
         let messages = feed.value ?? []
-        ScrollView {
+        return ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 ChannelIntro(channel: title)
                 ForEach(Array(messages.enumerated()), id: \.element.id) { index, message in
@@ -21,7 +56,21 @@ struct ChannelView: View {
                     MessageRow(
                         message: message,
                         compact: isContinuation(message, after: previous),
-                        onOpenThread: { path.append(.thread(id: message.id, channel: channel)) }
+                        onOpenThread: message.deleted == true ? nil : {
+                            if inlineReplies {
+                                replyTarget = (
+                                    message.replyTo?.id ?? message.id,
+                                    message.replyTo?.label ?? message.authorHandle.map { "@\($0)" } ?? message.author
+                                )
+                                focusRequest += 1
+                            } else if horizontalSizeClass == .regular {
+                                panelThread = message.id
+                            } else {
+                                path.append(.thread(id: message.id, channel: channel))
+                            }
+                        },
+                        threadID: message.replyTo?.id,
+                        inlineReplyAction: inlineReplies
                     )
                     .id(message.id)
                 }
@@ -40,23 +89,39 @@ struct ChannelView: View {
             }
         }
         .safeAreaBar(edge: .bottom) {
-            Composer(channel: channel, placeholder: "Message #\(title)") { text, attachments in
-                try await store.send(text, channel: channel, attachments: attachments)
+            VStack(spacing: 3) {
+                if let replyTarget {
+                    HStack {
+                        Text("Replying to \(replyTarget.label)")
+                            .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                            .lineLimit(1)
+                        Spacer()
+                        Button { self.replyTarget = nil; focusRequest += 1 } label: {
+                            Image(systemName: "xmark").font(.caption.weight(.semibold)).padding(6)
+                        }
+                        .accessibilityLabel("Cancel reply")
+                    }
+                    .padding(.horizontal, 20)
+                }
+                Composer(channel: channel, placeholder: "Message #\(title)", focusRequest: focusRequest) { text, attachments in
+                    let target = replyTarget?.id
+                    try await store.send(text, channel: channel, thread: target, attachments: attachments)
+                    if replyTarget?.id == target { replyTarget = nil }
+                }
             }
         }
-        .navigationTitle("#\(title)")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.hidden, for: .tabBar)
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) { LiveIndicator().padding(.horizontal, 6) }
-        }
         .refreshable { await store.loadFeed(channel) }
-        .task { await store.loadFeed(channel) }
+        .task(id: inlineReplies) {
+            replyTarget = nil
+            panelThread = nil
+            await store.loadFeed(channel)
+        }
     }
 
     /// Back-to-back messages from the same sender within 5 minutes share one header.
     private func isContinuation(_ message: Message, after previous: Message?) -> Bool {
         guard let previous, previous.author == message.author, (previous.replyCount ?? 0) == 0,
+              previous.replyTo == nil, message.replyTo == nil,
               previous.task == nil, message.task == nil else { return false }
         return message.date.timeIntervalSince(previous.date) < 5 * 60
     }

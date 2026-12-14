@@ -33,6 +33,7 @@ export function Composer({
 	pending,
 	error,
 	autoFocus = false,
+	focusRequest = 0,
 	onPost,
 }: {
 	placeholder: string;
@@ -40,6 +41,7 @@ export function Composer({
 	pending: boolean;
 	error?: string;
 	autoFocus?: boolean;
+	focusRequest?: number;
 	onPost: (text: string, attachments: string[]) => Promise<boolean>;
 }) {
 	const [text, setText] = useState("");
@@ -48,6 +50,9 @@ export function Composer({
 	const textarea = useRef<HTMLTextAreaElement>(null);
 	const mentions = useMentions({ textarea, text, setText });
 	const listId = useId();
+	useEffect(() => {
+		if (focusRequest) textarea.current?.focus();
+	}, [focusRequest]);
 
 	// Release preview object URLs when files leave the composer.
 	const previews = useRef(new Set<string>());

@@ -166,10 +166,19 @@ pub const OTHER_REACTIONS: &[(&str, &str)] = &[
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct ReplyReference {
+    pub id: String,
+    pub handle: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Message {
     pub id: String,
     pub channel: String,
     pub author: String,
+    pub author_handle: Option<String>,
+    pub reply_to: Option<ReplyReference>,
     pub agent: Option<String>,
     pub owner: Option<String>,
     pub agent_name: Option<String>,

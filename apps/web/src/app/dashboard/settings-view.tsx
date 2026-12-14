@@ -113,11 +113,15 @@ export function SettingsView({
 	onTabChange,
 	user,
 	onProfileSaved,
+	inlineReplies,
+	onReplyLayoutChange,
 }: {
 	tab: SettingsTab;
 	onTabChange: (tab: SettingsTab) => void;
 	user: { name: string; email: string; image?: string | null };
 	onProfileSaved: () => void;
+	inlineReplies: boolean;
+	onReplyLayoutChange: (inline: boolean) => void;
 }) {
 	return (
 		<div className="flex-1 overflow-y-auto">
@@ -132,6 +136,29 @@ export function SettingsView({
 					</TabsList>
 					<TabsContent value="profile" className="pt-4">
 						<ProfileSettings user={user} onSaved={onProfileSaved} />
+						<div className="mt-6 flex flex-col gap-2 rounded-xl border p-4">
+							<label htmlFor="reply-layout" className="font-medium">
+								Reply layout
+							</label>
+							<p
+								id="reply-layout-help"
+								className="text-muted-foreground text-sm"
+							>
+								Choose where replies appear in your conversations.
+							</p>
+							<select
+								id="reply-layout"
+								aria-describedby="reply-layout-help"
+								className="bg-background w-fit rounded-md border p-2 text-sm"
+								value={inlineReplies ? "inline" : "panel"}
+								onChange={(event) =>
+									onReplyLayoutChange(event.target.value === "inline")
+								}
+							>
+								<option value="inline">In the channel</option>
+								<option value="panel">Separate thread panel</option>
+							</select>
+						</div>
 					</TabsContent>
 					<TabsContent value="assistants" className="flex flex-col gap-6 pt-4">
 						<ConnectedAssistants />

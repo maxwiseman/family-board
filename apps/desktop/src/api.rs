@@ -11,12 +11,16 @@ use crate::models::{
     TaskClaim, TaskInfo, TaskState, ThreadDetail,
 };
 
+fn default_inline_replies() -> bool { true }
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SavedSession {
     pub base_url: String,
     pub token: Option<String>,
     #[serde(default)]
     pub channel_order: Vec<String>,
+    #[serde(default = "default_inline_replies")]
+    pub inline_replies: bool,
 }
 
 impl Default for SavedSession {
@@ -25,6 +29,7 @@ impl Default for SavedSession {
             base_url: "https://family-board.maxw.ai".into(),
             token: None,
             channel_order: Vec::new(),
+            inline_replies: true,
         }
     }
 }
@@ -198,12 +203,13 @@ impl BoardClient {
         Ok(env.channels)
     }
 
-    pub fn threads(&self, channel: &str) -> Result<Vec<Message>, String> {
+    pub fn threads(&self, channel: &str, inline: bool) -> Result<Vec<Message>, String> {
         let resp = self
             .apply_auth(
                 self.agent()
                     .get(&self.url("/api/family/threads"))
-                    .query("channel", channel),
+                    .query("channel", channel)
+                    .query("replies", if inline { "inline" } else { "panel" }),
             )
             .call()
             .map_err(Self::map_err)?;
@@ -473,6 +479,8 @@ pub fn mock_bundle() -> MockBundle {
         edited_at: None,
         revision: Some(0),
         can_edit: author == "Max Wiseman",
+        author_handle: None,
+        reply_to: None,
         reply_count: if replies > 0 { Some(replies) } else { None },
     };
 
@@ -503,6 +511,8 @@ pub fn mock_bundle() -> MockBundle {
         edited_at: None,
         revision: None,
         can_edit: false,
+        author_handle: None,
+        reply_to: None,
         reply_count: None,
     };
 

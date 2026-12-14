@@ -87,7 +87,7 @@ nonisolated struct MockBoardService: BoardService {
     func currentUser() async throws -> SessionUser { Self.me }
     func signOut() async {}
     func channels() async throws -> [Channel] { ["general", "weekend-plans", "school"].map { Channel(path: $0) } }
-    func threads(channel: String) async throws -> [Message] { channel == "general" ? await reactions.decorate(Self.messages) : [] }
+    func threads(channel: String, inline: Bool) async throws -> [Message] { channel == "general" ? await reactions.decorate(Self.messages) : [] }
 
     func thread(id: String) async throws -> ThreadDetail {
         let root = Self.messages.first { $0.id == id } ?? Self.messages[0]

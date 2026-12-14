@@ -116,7 +116,9 @@ final class BoardStore {
     func loadFeed(_ channel: String) async {
         feeds[channel, default: Loadable()].isLoading = true
         do {
-            let messages = try await service.threads(channel: channel).sorted { $0.date < $1.date }
+            let inline = UserDefaults.standard.object(forKey: "familyBoard.inlineReplies") as? Bool ?? true
+            let messages = try await service.threads(channel: channel, inline: inline).sorted { $0.date < $1.date }
+            guard inline == (UserDefaults.standard.object(forKey: "familyBoard.inlineReplies") as? Bool ?? true) else { return }
             feeds[channel] = Loadable(value: messages, error: nil, isLoading: false)
         } catch {
             feeds[channel]?.error = error.localizedDescription

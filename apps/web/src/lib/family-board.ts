@@ -391,6 +391,7 @@ function message(m: MessageView, dir: Directory, caller: Identity) {
 		id: m.id,
 		channel: m.channel,
 		author,
+		...(m.author?.handle ? { authorHandle: m.author.handle } : {}),
 		...(avatar
 			? { avatar, ...(avatarCrop === false ? { avatarCrop } : {}) }
 			: {}),
@@ -546,7 +547,30 @@ export const familyBoard = (
 				],
 			};
 		},
-		async threads(channel: string) {
+		async threads(channel: string, inline = false) {
+			if (inline) {
+				const [data, dir] = await Promise.all([
+					call<{ messages: MessageView[] }>(
+						caller,
+						"/messages?limit=100&channel=" +
+							encodeURIComponent(channelSchema.parse(channel)),
+					),
+					directory(),
+				]);
+				const authors = new Map(
+					data.messages.map((item) => [item.id, item.author?.handle]),
+				);
+				return {
+					threads: data.messages.map((item) => ({
+						...message(item, dir, caller),
+						...(item.re
+							? {
+									replyTo: { id: item.re, handle: authors.get(item.re) },
+								}
+							: {}),
+					})),
+				};
+			}
 			const [data, dir] = await Promise.all([
 				call<ThreadsPage>(
 					caller,

@@ -8,6 +8,8 @@ export type Message = {
 	channel: string;
 	/** The person's name, or "<agent> via <owner>" for an assistant's post. */
 	author: string;
+	authorHandle?: string;
+	replyTo?: { id: string; handle?: string };
 	/** Set on an assistant's post: its profile (`claude`, `grok`, `dot`) and whose it is. */
 	agent?: string;
 	owner?: string;

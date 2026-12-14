@@ -133,6 +133,16 @@ const { id } = await ok(publish(alice, path, "Private root " + token));
 const reply = await ok(
 	family(bob, "/threads/" + id, { body: { text: "Private reply" } }),
 );
+const inlineRoute = `/threads?channel=${encodeURIComponent(path)}&replies=inline`;
+const flat = (await ok(family(bob, inlineRoute))).threads;
+assert.deepEqual(flat.map((message) => message.id), [id, reply.id]);
+assert.equal(flat[1].replyTo.id, id);
+assert.equal(flat[1].replyTo.handle, flat[0].authorHandle);
+const excluded = await family(eve, inlineRoute);
+if (excluded.ok) assert.deepEqual((await excluded.json()).threads, []);
+else assert.ok([403, 404].includes(excluded.status));
+const threaded = (await ok(family(bob, `/threads?channel=${encodeURIComponent(path)}`))).threads;
+assert.deepEqual(threaded.map((message) => message.id), [id]);
 const privateTask = await ok(task(bob, path, "Private task"));
 await ok(reaction(bob, reply.id));
 const publicPath = "acl-smoke-" + token.slice(0, 8);

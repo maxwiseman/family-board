@@ -27,6 +27,7 @@ pub enum MainView {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum SettingsTab {
     Profile,
+    Conversations,
     Assistants,
     Updates,
 }
@@ -72,6 +73,7 @@ pub enum BgEvent {
     Channels(Result<Vec<Channel>, String>),
     Feed {
         channel: String,
+        inline: bool,
         result: Result<Vec<Message>, String>,
     },
     Thread {
@@ -82,6 +84,7 @@ pub enum BgEvent {
     People(Vec<Person>),
     Sent {
         channel: String,
+        channel_draft: Option<String>,
         thread_id: Option<String>,
         result: Result<(), String>,
     },
@@ -163,6 +166,8 @@ pub struct AppState {
 
     // Composers
     pub channel_composer: TextEdit,
+    pub inline_replies: bool,
+    pub reply_target: Option<(String, String)>,
     pub thread_composer: TextEdit,
     pub sending: bool,
     pub send_error: Option<String>,
@@ -248,6 +253,8 @@ impl AppState {
             reaction_pending: HashSet::new(),
             reaction_errors: HashMap::new(),
             channel_composer: TextEdit::new(""),
+            inline_replies: !mock && saved.inline_replies,
+            reply_target: None,
             thread_composer: TextEdit::new(""),
             sending: false,
             send_error: None,
@@ -360,6 +367,7 @@ impl AppState {
             base_url: self.client.base_url.clone(),
             token: None,
             channel_order: self.channel_order.clone(),
+            inline_replies: self.inline_replies,
         });
         let client = self.client.clone();
         let tx = self.tx.clone();
@@ -381,6 +389,7 @@ impl AppState {
                 base_url: self.client.base_url.clone(),
                 token: None,
                 channel_order: self.channel_order.clone(),
+                inline_replies: self.inline_replies,
             });
         }
         self.mock = false;
@@ -431,9 +440,10 @@ impl AppState {
         let tx = self.tx.clone();
         let waker = self.waker.clone();
         let ch = channel.to_string();
+        let inline = self.inline_replies;
         thread::spawn(move || {
-            let res = client.threads(&ch);
-            Self::emit_from_bg(&tx, &waker, BgEvent::Feed { channel: ch, result: res });
+            let res = client.threads(&ch, inline);
+            Self::emit_from_bg(&tx, &waker, BgEvent::Feed { channel: ch, inline, result: res });
         });
     }
 
@@ -551,11 +561,40 @@ impl AppState {
     }
 
     pub fn select_channel(&mut self, channel: String) {
+        self.reply_target = None;
         self.active_channel = channel.clone();
         self.view = MainView::Board;
         self.selected_thread = None;
         self.search_edit = TextEdit::new("");
         self.fetch_feed(&channel);
+    }
+
+    pub fn set_inline_replies(&mut self, inline: bool) {
+        self.inline_replies = inline;
+        self.reply_target = None;
+        self.selected_thread = None;
+        if !self.mock {
+            let mut saved = load_saved_session();
+            saved.inline_replies = inline;
+            save_session(&saved);
+            self.feeds.clear();
+            self.fetch_feed(&self.active_channel);
+        }
+    }
+
+    pub fn reply_from_feed(&mut self, message: &Message) {
+        if self.sending || message.deleted { return; }
+        if !self.inline_replies {
+            self.open_thread(message.id.clone());
+            return;
+        }
+        let (id, label) = if let Some(target) = &message.reply_to {
+            (target.id.clone(), target.handle.as_ref().map(|h| format!("@{h}")).unwrap_or_else(|| "an earlier message".into()))
+        } else {
+            (message.id.clone(), message.author_handle.as_ref().map(|h| format!("@{h}")).unwrap_or_else(|| message.sender_name()))
+        };
+        self.send_error = None;
+        self.reply_target = Some((id, label));
     }
 
     pub fn open_thread(&mut self, id: String) {
@@ -677,6 +716,7 @@ impl AppState {
             return;
         }
         let channel = self.active_channel.clone();
+        let target = self.reply_target.clone();
         if self.mock {
             self.next_mock_id += 1;
             let id = format!("m{}", self.next_mock_id);
@@ -685,7 +725,7 @@ impl AppState {
                 .as_ref()
                 .map(|u| u.name.clone())
                 .unwrap_or_else(|| "Max Wiseman".into());
-            let msg = Message {
+            let mut msg = Message {
                 id,
                 channel: channel.clone(),
                 author,
@@ -705,27 +745,41 @@ impl AppState {
                 edited_at: None,
                 revision: Some(0),
                 can_edit: true,
+                author_handle: None,
+                reply_to: None,
                 reply_count: None,
             };
+            if let Some((root, label)) = target {
+                msg.reply_to = Some(crate::models::ReplyReference {
+                    id: root,
+                    handle: label.strip_prefix('@').map(str::to_owned),
+                });
+            }
             self.feeds.entry(channel).or_default().push(msg);
+            self.reply_target = None;
             self.channel_composer = TextEdit::new("");
             return;
         }
         let settled = settle_mentions(&raw, &self.people);
         self.sending = true;
         self.send_error = None;
-        self.channel_composer = TextEdit::new("");
+        let draft = self.channel_composer.text.clone();
         let client = self.client.clone();
         let tx = self.tx.clone();
         let waker = self.waker.clone();
         thread::spawn(move || {
-            let res = client.post(&channel, &settled).map(|_| ());
+            let thread_id = target.map(|(id, _)| id);
+            let res = match thread_id.as_deref() {
+                Some(id) => client.reply(id, &settled),
+                None => client.post(&channel, &settled),
+            }.map(|_| ());
             Self::emit_from_bg(
                 &tx,
                 &waker,
                 BgEvent::Sent {
                     channel,
-                    thread_id: None,
+                    thread_id,
+                    channel_draft: Some(draft),
                     result: res,
                 },
             );
@@ -773,6 +827,8 @@ impl AppState {
                 edited_at: None,
                 revision: Some(0),
                 can_edit: true,
+                author_handle: None,
+                reply_to: None,
                 reply_count: None,
             };
             if let Some(detail) = self.threads.get_mut(&tid) {
@@ -802,6 +858,7 @@ impl AppState {
                 BgEvent::Sent {
                     channel,
                     thread_id: Some(tid),
+                    channel_draft: None,
                     result: res,
                 },
             );
@@ -1002,6 +1059,8 @@ impl AppState {
                         edited_at: None,
                         revision: Some(0),
                         can_edit: true,
+                        author_handle: None,
+                        reply_to: None,
                         reply_count: None,
                     };
                     self.tasks.insert(0, msg.clone());
@@ -1150,6 +1209,7 @@ impl AppState {
                 base_url: self.client.base_url.clone(),
                 token: self.client.token.clone(),
                 channel_order: self.channel_order.clone(),
+                inline_replies: self.inline_replies,
             });
         }
     }
@@ -1336,6 +1396,7 @@ impl AppState {
                         base_url: self.client.base_url.clone(),
                         token: Some(token),
                         channel_order: self.channel_order.clone(),
+                        inline_replies: self.inline_replies,
                     });
                     let img = user.image.clone();
                     self.auth = AuthPhase::SignedIn(user.id.clone());
@@ -1367,7 +1428,8 @@ impl AppState {
                 BgEvent::Channels(Err(err)) => {
                     self.status_error = Some(err);
                 }
-                BgEvent::Feed { channel, result } => match result {
+                BgEvent::Feed { channel, inline, result } => match result {
+                    _ if inline != self.inline_replies => {},
                     Ok(mut msgs) => {
                         msgs.sort_by(|a, b| a.created_at.cmp(&b.created_at));
                         self.prefetch_avatars_for_messages(&msgs);
@@ -1403,12 +1465,17 @@ impl AppState {
                 BgEvent::Sent {
                     channel,
                     thread_id,
+                    channel_draft,
                     result,
                 } => {
                     self.sending = false;
                     match result {
                         Ok(()) => {
                             self.send_error = None;
+                            if self.active_channel == channel && channel_draft.as_ref() == Some(&self.channel_composer.text) {
+                                self.channel_composer = TextEdit::new("");
+                                self.reply_target = None;
+                            }
                             self.fetch_feed(&channel);
                             if let Some(tid) = thread_id {
                                 self.fetch_thread(&tid);

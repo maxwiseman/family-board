@@ -19,7 +19,7 @@ protocol BoardService: Sendable {
     func currentUser() async throws -> SessionUser
     func signOut() async
     func channels() async throws -> [Channel]
-    func threads(channel: String) async throws -> [Message]
+    func threads(channel: String, inline: Bool) async throws -> [Message]
     func thread(id: String) async throws -> ThreadDetail
     func post(channel: String, text: String, attachments: [String]) async throws -> String
     func reply(to id: String, text: String, attachments: [String]) async throws -> String
@@ -120,8 +120,9 @@ nonisolated struct LiveBoardService: BoardService {
         try await get("/api/family/channels", as: ChannelsResponse.self).channels
     }
 
-    func threads(channel: String) async throws -> [Message] {
-        try await get("/api/family/threads?channel=\(Self.encode(channel))", as: ThreadsResponse.self).threads
+    func threads(channel: String, inline: Bool) async throws -> [Message] {
+        let query = inline ? "&replies=inline" : ""
+        return try await get("/api/family/threads?channel=\(Self.encode(channel))\(query)", as: ThreadsResponse.self).threads
     }
 
     func thread(id: String) async throws -> ThreadDetail {

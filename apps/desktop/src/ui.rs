@@ -717,7 +717,7 @@ fn board_panel(s: &AppState, th: &BoardTheme, kit: &Kit) -> El {
         .w_full()
         .px(16.0)
         .pt(20.0)
-        .pb(84.0)
+        .pb(if s.reply_target.is_some() { 119.0 } else { 84.0 })
         .gap(2.0);
 
     feed_col = feed_col.child(
@@ -763,6 +763,7 @@ fn board_panel(s: &AppState, th: &BoardTheme, kit: &Kit) -> El {
                 && p.reply_count.unwrap_or(0) == 0
                 && p.task.is_none()
                 && msg.task.is_none()
+                && p.reply_to.is_none() && msg.reply_to.is_none()
         });
         let active = s.selected_thread.as_deref() == Some(msg.id.as_str());
         feed_col = feed_col.child(message_row(msg, compact, active, true, s, th, kit));
@@ -798,12 +799,27 @@ fn board_panel(s: &AppState, th: &BoardTheme, kit: &Kit) -> El {
         .child(feed_col);
 
     let mentions = s.mention_suggestions(&s.channel_composer.text);
+    let reply_banner = s.reply_target.as_ref().map(|(_, label)| {
+        row().key("inline-reply-banner").center_y().justify_between().mx(22.0).px(9.0)
+            .radius(8.0).fill(th.card).border(1.0, th.border)
+            .child(text(format!("Replying to {label}")).font(kit.ty.small_medium).color(th.foreground))
+            .child(el().key("cancel-inline-reply").size(26.0, 26.0).center()
+                .cursor(Cursor::Pointer).label("Cancel reply")
+                .child(icon(&X_ICON, 14.0).color(th.muted_fg))
+                .on_press(|s: &mut AppState, tx: &mut Tx| {
+                    if s.sending { return; }
+                    s.reply_target = None;
+                    tx.instant();
+                    tx.focus("channel-composer", true);
+                }))
+    });
     let floating_composer = col()
         .key("channel-composer-overlay")
         .absolute(0.0, 0.0)
         .w_full()
         .h_full()
         .justify_end()
+        .child(reply_banner.unwrap_or_else(el))
         .child(composer_view(
             "channel-composer",
             &format!("Message #{title}"),
@@ -998,6 +1014,10 @@ fn message_row(
         .min_w(0.0)
         .gap(3.0);
 
+    if let Some(parent) = &msg.reply_to {
+        let label = parent.handle.as_ref().map(|h| format!("@{h}")).unwrap_or_else(|| "an earlier message".into());
+        content = content.child(text(format!("↪ In reply to {label}")).font(kit.ty.small).color(th.muted_fg));
+    }
     if !compact {
         let name_color = msg
             .agent
@@ -1096,7 +1116,12 @@ fn message_row(
                         )
                         .on_press(move |s: &mut AppState, tx: &mut Tx| {
                             tx.instant();
-                            s.open_thread(id.clone());
+                            if !s.inline_replies { s.open_thread(id.clone()); }
+                            else if let Some(message) = s.feeds.get(&s.active_channel)
+                                .and_then(|feed| feed.iter().find(|m| m.id == id)).cloned() {
+                                s.reply_from_feed(&message);
+                                tx.focus("channel-composer", true);
+                            }
                         }),
                 );
             }
@@ -1206,7 +1231,7 @@ fn message_row(
             if can_edit {
                 let message = msg.clone();
                 let root = if allow_open_thread {
-                    msg.id.clone()
+                    msg.reply_to.as_ref().map(|parent| parent.id.clone()).unwrap_or_else(|| msg.id.clone())
                 } else {
                     s.selected_thread.clone().unwrap_or_else(|| msg.id.clone())
                 };
@@ -1228,8 +1253,8 @@ fn message_row(
                         }),
                 );
             }
-            if allow_open_thread {
-                let reply_id = msg.id.clone();
+            if allow_open_thread && !msg.deleted {
+                let reply_message = msg.clone();
                 action_bar = action_bar.child(
                     el().key(format!("msg-reply-btn-{}", msg.id))
                         .size(26.0, 26.0)
@@ -1240,12 +1265,13 @@ fn message_row(
                         .child(icon(&REPLY, 15.0).color(th.foreground))
                         .on_press(move |s: &mut AppState, tx: &mut Tx| {
                             tx.instant();
-                            s.open_thread(reply_id.clone());
+                            s.reply_from_feed(&reply_message);
+                            if s.inline_replies { tx.focus("channel-composer", true); }
                         }),
                 );
             }
 
-            if allow_open_thread && msg.task.is_none() && !msg.deleted {
+            if allow_open_thread && msg.task.is_none() && msg.reply_to.is_none() && !msg.deleted {
                 let task_id = msg.id.clone();
                 let task_ch = msg.channel.clone();
                 action_bar = action_bar.child(
@@ -2302,6 +2328,7 @@ fn settings_panel(s: &AppState, th: &BoardTheme, kit: &Kit) -> El {
         .radius(10.0)
         .fill(th.muted_soft)
         .child(tab_btn("tab-profile", "Profile", SettingsTab::Profile))
+        .child(tab_btn("tab-conversations", "Conversations", SettingsTab::Conversations))
         .child(tab_btn("tab-assistants", "Assistants", SettingsTab::Assistants))
         .child(tab_btn("tab-updates", "Updates", SettingsTab::Updates));
 
@@ -2342,6 +2369,23 @@ fn settings_panel(s: &AppState, th: &BoardTheme, kit: &Kit) -> El {
         .child(row().child(tabs));
 
     match s.settings_tab {
+        SettingsTab::Conversations => {
+            let option = |inline: bool, key: &str, label: &str| {
+                let active = inline == s.inline_replies;
+                el().key(key.to_string()).px(12.0).h(32.0).radius(8.0).center()
+                    .fill(if active { th.muted_soft } else { Color::TRANSPARENT })
+                    .border(1.0, th.border).cursor(Cursor::Pointer)
+                    .child(text(label.to_string()).font(kit.ty.ui_medium).color(th.foreground))
+                    .on_press(move |s: &mut AppState, tx: &mut Tx| {
+                        if s.inline_replies != inline { s.set_inline_replies(inline); }
+                        tx.instant();
+                    })
+            };
+            inner_col = inner_col.child(card("settings-conversations-card", "Reply layout",
+                "Choose where replies appear.", row().gap(8.0)
+                    .child(option(true, "replies-inline", "In the channel"))
+                    .child(option(false, "replies-panel", "Separate panel"))));
+        }
         SettingsTab::Profile => {
             let profile_card = card(
                 "settings-profile-card",
@@ -2884,6 +2928,42 @@ mod reaction_ui_tests {
     }
 
     #[test]
+    fn inline_reply_stays_in_channel_and_cancel_keeps_draft() {
+        let mut state = AppState::new(true);
+        state.set_inline_replies(true);
+        state.channel_composer = TextEdit::new("keep my draft");
+        let mut runtime = Runtime::new(state, view, (1180.0, 900.0), Env::new(false, 1.0));
+        runtime.frame(0.0);
+        let (x, y) = runtime.find("msg-inner-7").unwrap();
+        runtime.pointer_move(x, y);
+        runtime.frame(0.016);
+        runtime.click("msg-reply-btn-7");
+        runtime.frame(0.016);
+        assert_eq!(runtime.state.reply_target.as_ref().map(|target| target.0.as_str()), Some("7"));
+        assert!(runtime.find("inline-reply-banner").is_some());
+        assert!(runtime.state.selected_thread.is_none());
+        runtime.click("cancel-inline-reply");
+        runtime.frame(0.016);
+        assert!(runtime.find("inline-reply-banner").is_none());
+        assert_eq!(runtime.state.channel_composer.text, "keep my draft");
+
+        let root = runtime.state.feeds["general"].iter().find(|item| item.id == "7").unwrap().clone();
+        runtime.state.reply_from_feed(&root);
+        runtime.state.send_channel_message();
+        let reply = runtime.state.feeds["general"].last().unwrap();
+        assert_eq!(reply.reply_to.as_ref().map(|target| target.id.as_str()), Some("7"));
+        assert!(runtime.state.reply_target.is_none());
+
+        runtime.update(|state, _| {
+            state.set_inline_replies(false);
+            state.reply_from_feed(&root);
+        });
+        runtime.frame(0.016);
+        assert_eq!(runtime.state.selected_thread.as_deref(), Some("7"));
+        assert!(runtime.find("thread-composer").is_some());
+    }
+
+    #[test]
     fn hover_toolbar_stays_visible_through_button_gaps_and_padding() {
         let mut runtime = Runtime::new(
             AppState::new(true),
@@ -3043,6 +3123,7 @@ mod reaction_ui_tests {
                     } else {
                         BgEvent::Feed {
                             channel: "general".into(),
+                            inline: false,
                             result: Ok(updated),
                         }
                     };

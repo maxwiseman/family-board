@@ -150,6 +150,14 @@ export function MessageRow({
 						(message.canEdit ? "pointer-coarse:pr-16" : "pointer-coarse:pr-9"),
 				)}
 			>
+				{message.replyTo && (
+					<div className="text-muted-foreground flex items-center gap-1 pt-1 text-xs">
+						<Reply className="size-3" />
+						{message.replyTo.handle
+							? `In reply to @${message.replyTo.handle}`
+							: "In reply to an earlier message"}
+					</div>
+				)}
 				{!compact && (
 					<div className="flex min-w-0 items-baseline gap-1.5 text-sm">
 						{message.agent ? (

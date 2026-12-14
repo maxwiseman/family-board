@@ -6,6 +6,7 @@ struct Composer: View {
     @Environment(BoardStore.self) private var store
     let channel: String
     let placeholder: String
+    var focusRequest = 0
     let send: (String, [MessageAttachment]) async throws -> Void
 
     @State private var text = ""
@@ -87,6 +88,7 @@ struct Composer: View {
         }
         .padding(.horizontal, 12)
         .padding(.bottom, 6)
+        .onChange(of: focusRequest) { _, _ in focused = true }
         .onChange(of: picked) { _, items in
             guard !items.isEmpty else { return }
             picked = []

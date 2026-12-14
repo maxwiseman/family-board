@@ -102,6 +102,13 @@ nonisolated struct MessageReaction: Codable, Hashable, Sendable, Identifiable {
     }
 }
 
+nonisolated struct ReplyReference: Codable, Hashable, Sendable {
+    let id: String
+    let handle: String?
+
+    var label: String { handle.map { "@\($0)" } ?? "an earlier message" }
+}
+
 nonisolated struct Message: Codable, Hashable, Sendable, Identifiable {
     let id: String
     let channel: String
@@ -126,6 +133,9 @@ nonisolated struct Message: Codable, Hashable, Sendable, Identifiable {
     var editedAt: String? = nil
     /// Missing means the original circular presentation. Only applies to custom agent images.
     var avatarCrop: Bool? = nil
+
+    var authorHandle: String? = nil
+    var replyTo: ReplyReference? = nil
 
     var date: Date { ISO8601.parse(createdAt) ?? .distantPast }
     var isAgent: Bool { agent != nil }
