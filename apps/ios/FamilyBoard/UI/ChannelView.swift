@@ -33,7 +33,7 @@ struct ChannelView: View {
                 .frame(idealWidth: 345, maxWidth: 380)
             }
         }
-        .navigationTitle("#\(store.channelName(channel))")
+        .navigationTitle(store.conversationLabel(channel))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)
         .toolbar {
@@ -42,12 +42,12 @@ struct ChannelView: View {
     }
 
     private var channelConversation: some View {
-        let title = store.channelName(channel)
+        let title = store.conversationLabel(channel)
         let feed = store.feed(channel)
         let messages = feed.value ?? []
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
-                ChannelIntro(channel: title)
+                ChannelIntro(channel: title, direct: store.isDirectMessage(channel))
                 ForEach(Array(messages.enumerated()), id: \.element.id) { index, message in
                     let previous = index > 0 ? messages[index - 1] : nil
                     if previous == nil || !Calendar.current.isDate(previous!.date, inSameDayAs: message.date) {
@@ -103,7 +103,7 @@ struct ChannelView: View {
                     }
                     .padding(.horizontal, 20)
                 }
-                Composer(channel: channel, placeholder: "Message #\(title)", focusRequest: focusRequest) { text, attachments in
+                Composer(channel: channel, placeholder: "Message \(title)", focusRequest: focusRequest) { text, attachments in
                     let target = replyTarget?.id
                     try await store.send(text, channel: channel, thread: target, attachments: attachments)
                     if replyTarget?.id == target { replyTarget = nil }
@@ -129,11 +129,14 @@ struct ChannelView: View {
 
 private struct ChannelIntro: View {
     let channel: String
+    let direct: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("#\(channel)").font(.title.bold())
-            Text("This is the very beginning of the #\(channel) channel.")
+            Text(channel).font(.title.bold())
+            Text(direct
+                 ? "Only you, \(channel), and the assistants connected to either account can read and reply."
+                 : "This is the very beginning of the \(channel) channel.")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
         }

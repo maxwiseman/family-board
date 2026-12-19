@@ -17,9 +17,11 @@ export type LiveStatus = "connecting" | "live" | "offline";
  * channel's feed, the thread, the task lists, and the channel list for new channels.
  * EventSource reconnects by itself and resumes from the last event it saw.
  */
-export function useLiveBoard() {
+export function useLiveBoard(privatePaths: string) {
 	const [status, setStatus] = useState<LiveStatus>("connecting");
 
+	// The stream snapshots private grants when it opens. Reconnect when the list changes.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: privatePaths identifies the server-side scope.
 	useEffect(() => {
 		const paths = new Set<string>();
 		let tasks = false;
@@ -47,7 +49,9 @@ export function useLiveBoard() {
 			const id = event.message?.id ?? event.payload?.id;
 			const root = event.message?.re ?? event.payload?.re ?? id;
 			if (channel) {
-				paths.add(`/api/family/threads?channel=${encodeURIComponent(channel)}`);
+				const feed = `/api/family/threads?channel=${encodeURIComponent(channel)}`;
+				paths.add(feed);
+				paths.add(`${feed}&replies=inline`);
 			}
 			if (root) paths.add(`/api/family/threads/${encodeURIComponent(root)}`);
 			if (id && id !== root)
@@ -89,7 +93,7 @@ export function useLiveBoard() {
 			setLiveConnected(false);
 			if (flush !== undefined) window.clearTimeout(flush);
 		};
-	}, []);
+	}, [privatePaths]);
 
 	return status;
 }

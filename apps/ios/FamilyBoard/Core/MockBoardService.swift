@@ -86,7 +86,16 @@ nonisolated struct MockBoardService: BoardService {
     func signIn(email: String, password: String) async throws -> (token: String, user: SessionUser) { ("mock", Self.me) }
     func currentUser() async throws -> SessionUser { Self.me }
     func signOut() async {}
-    func channels() async throws -> [Channel] { ["general", "weekend-plans", "school"].map { Channel(path: $0) } }
+    private static let direct = Channel(path: "private/mock-mom", name: "Mom", isPrivate: true, directMemberId: "family:member:u2")
+    func channels() async throws -> [Channel] {
+        ["general", "weekend-plans", "school"].map { Channel(path: $0) } + [Self.direct]
+    }
+
+    func openDirectMessage(memberID: String) async throws -> Channel {
+        guard memberID == Self.direct.directMemberId else { throw BoardError(status: 400, message: "Unknown family member.") }
+        return Self.direct
+    }
+
     func threads(channel: String, inline: Bool) async throws -> [Message] { channel == "general" ? await reactions.decorate(Self.messages) : [] }
 
     func thread(id: String) async throws -> ThreadDetail {

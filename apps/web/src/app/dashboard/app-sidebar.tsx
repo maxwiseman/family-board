@@ -59,13 +59,17 @@ import {
 	Settings,
 	SunMoon,
 } from "lucide-react";
-import { useRouter } from "next/navigation";
 import { useTheme } from "next-themes";
 import { useId, useState } from "react";
 
 import { authClient } from "@/lib/auth-client";
-
-import { channelLabel, initials, prefetchBoard } from "./board-api";
+import {
+	type Channel,
+	channelLabel,
+	initials,
+	prefetchBoard,
+} from "./board-api";
+import { MemberAvatar } from "./direct-messages";
 import type { LiveStatus } from "./live";
 import type { SettingsTab } from "./settings-view";
 
@@ -74,6 +78,8 @@ type SidebarUser = { name: string; email: string; image?: string | null };
 export function AppSidebar({
 	channels,
 	channelLabels,
+	directMessages,
+	onNewDM,
 	activeChannel,
 	view,
 	loading,
@@ -90,6 +96,8 @@ export function AppSidebar({
 	onRetry,
 }: {
 	channels: string[];
+	directMessages: Channel[];
+	onNewDM: () => void;
 	channelLabels: Record<string, string>;
 	activeChannel: string;
 	view: "board" | "tasks" | "settings";
@@ -222,6 +230,39 @@ export function AppSidebar({
 					</SidebarGroupContent>
 				</SidebarGroup>
 				<SidebarGroup>
+					<SidebarGroupLabel>Direct messages</SidebarGroupLabel>
+					<SidebarGroupAction
+						title="New direct message"
+						disabled={disabled}
+						onClick={() => {
+							close();
+							onNewDM();
+						}}
+					>
+						<Plus />
+						<span className="sr-only">New direct message</span>
+					</SidebarGroupAction>
+					<SidebarGroupContent>
+						<SidebarMenu>
+							{directMessages.map((dm) => (
+								<SidebarMenuItem key={dm.path}>
+									<SidebarMenuButton
+										isActive={view === "board" && activeChannel === dm.path}
+										disabled={disabled}
+										onClick={() => {
+											onSelectChannel(dm.path);
+											close();
+										}}
+									>
+										<MemberAvatar person={dm} />
+										<span>{dm.name}</span>
+									</SidebarMenuButton>
+								</SidebarMenuItem>
+							))}
+						</SidebarMenu>
+					</SidebarGroupContent>
+				</SidebarGroup>
+				<SidebarGroup>
 					<SidebarGroupContent>
 						<SidebarMenu>
 							<SidebarMenuItem>
@@ -281,7 +322,6 @@ function UserMenu({
 	user: SidebarUser;
 	onOpenSettings: (tab: SettingsTab) => void;
 }) {
-	const router = useRouter();
 	const { isMobile } = useSidebar();
 	const { theme, setTheme } = useTheme();
 
@@ -354,7 +394,10 @@ function UserMenu({
 								variant="destructive"
 								onClick={() =>
 									authClient.signOut({
-										fetchOptions: { onSuccess: () => router.push("/login") },
+										// Leave all cached conversations behind when switching accounts.
+										fetchOptions: {
+											onSuccess: () => window.location.replace("/login"),
+										},
 									})
 								}
 							>

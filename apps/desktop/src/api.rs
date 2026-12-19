@@ -203,6 +203,14 @@ impl BoardClient {
         Ok(env.channels)
     }
 
+    pub fn open_direct_message(&self, member_id: &str) -> Result<Channel, String> {
+        let resp = self
+            .apply_auth(self.agent().post(&self.url("/api/family/channels")))
+            .send_json(json!({ "directMemberId": member_id }))
+            .map_err(Self::map_err)?;
+        resp.into_json().map_err(|e| format!("Decode error: {e}"))
+    }
+
     pub fn threads(&self, channel: &str, inline: bool) -> Result<Vec<Message>, String> {
         let resp = self
             .apply_auth(

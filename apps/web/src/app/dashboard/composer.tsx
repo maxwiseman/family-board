@@ -30,6 +30,7 @@ import { MentionSuggestions, useMentions } from "./mentions";
 export function Composer({
 	placeholder,
 	channel,
+	dmParticipants,
 	pending,
 	error,
 	autoFocus = false,
@@ -38,6 +39,7 @@ export function Composer({
 }: {
 	placeholder: string;
 	channel: string;
+	dmParticipants?: string[];
 	pending: boolean;
 	error?: string;
 	autoFocus?: boolean;
@@ -48,7 +50,7 @@ export function Composer({
 	const [files, setFiles] = useState<PendingFile[]>([]);
 	const fileInput = useRef<HTMLInputElement>(null);
 	const textarea = useRef<HTMLTextAreaElement>(null);
-	const mentions = useMentions({ textarea, text, setText });
+	const mentions = useMentions({ textarea, text, setText, dmParticipants });
 	const listId = useId();
 	useEffect(() => {
 		if (focusRequest) textarea.current?.focus();

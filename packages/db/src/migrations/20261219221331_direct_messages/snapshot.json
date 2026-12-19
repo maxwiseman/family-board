@@ -1,0 +1,171 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "9447e47e-db22-4b27-950f-52c2b88f9b37",
+  "prevIds": [
+    "92423553-3e17-43ad-9647-15213cc71770"
+  ],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "family_private_channel",
+        "direct_member_id"
+      ],
+      "writes": [
+        "s|col|public.family_private_channel.direct_member_id",
+        "n|col|public.family_private_channel.direct_member_id",
+        "e|col|public.family_private_channel.direct_member_id"
+      ],
+      "reads": [
+        "n|tbl|public.family_private_channel",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "family_private_channel",
+        "family_dm_pair_idx"
+      ],
+      "writes": [
+        "s|idx|public.family_dm_pair_idx",
+        "n|idx|public.family_dm_pair_idx",
+        "e|idx|public.family_dm_pair_idx",
+        "n|rel|public.family_dm_pair_idx"
+      ],
+      "reads": [
+        "n|tbl|public.family_private_channel",
+        "n|sch|public",
+        "n|col|public.family_private_channel.owner_id",
+        "n|col|public.family_private_channel.direct_member_id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "family_private_channel"
+      ],
+      "writes": [
+        "s|fk|public.family_private_channel.family_private_channel_direct_member_id_user_id_fkey",
+        "n|fk|public.family_private_channel.family_private_channel_direct_member_id_user_id_fkey",
+        "e|fk|public.family_private_channel.family_private_channel_direct_member_id_user_id_fkey",
+        "n|con|public.family_private_channel.family_private_channel_direct_member_id_user_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.family_private_channel",
+        "n|sch|public",
+        "n|tbl|public.user",
+        "n|sch|public",
+        "n|col|public.family_private_channel.direct_member_id",
+        "n|col|public.user.id",
+        "e|uniqueness|public.user.id"
+      ]
+    },
+    {
+      "statementType": "add_check",
+      "statementTarget": [
+        "table",
+        "public",
+        "family_private_channel"
+      ],
+      "writes": [
+        "s|ck|public.family_private_channel.family_dm_member_order",
+        "n|ck|public.family_private_channel.family_dm_member_order",
+        "e|ck|public.family_private_channel.family_dm_member_order",
+        "n|con|public.family_private_channel.family_dm_member_order"
+      ],
+      "reads": [
+        "n|tbl|public.family_private_channel",
+        "n|sch|public",
+        "n|col|public.family_private_channel.owner_id",
+        "n|col|public.family_private_channel.direct_member_id"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "family_private_channel",
+        "name": "direct_member_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "family_private_channel",
+        "name": "family_dm_pair_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "owner_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "direct_member_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": true,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "family_private_channel",
+        "name": "family_private_channel_direct_member_id_user_id_fkey",
+        "nameExplicit": false,
+        "columns": [
+          "direct_member_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "user",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "family_private_channel",
+        "name": "family_dm_member_order",
+        "value": "\"owner_id\" COLLATE \"C\" < \"direct_member_id\"",
+        "entityType": "checks"
+      }
+    }
+  ]
+}

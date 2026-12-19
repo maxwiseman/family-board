@@ -20,21 +20,37 @@ struct ChannelsScreen: View {
     }()
     @State private var newChannel = ""
     @State private var askingForChannel = false
+    @State private var choosingRecipient = false
 
     var body: some View {
         NavigationStack(path: $path) {
             List {
                 Section {
-                    ForEach(store.channels.value ?? []) { channel in
+                    ForEach((store.channels.value ?? []).filter { $0.directMemberId == nil }) { channel in
                         NavigationLink(value: Route.channel(channel.path)) {
                             ChannelRow(channel: channel)
                         }
                     }
+                } header: {
+                    Text("Channels")
                 } footer: {
                     if let error = store.channels.error {
                         Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.red)
                     }
                 }
+                Section("Direct Messages") {
+                    ForEach((store.channels.value ?? []).filter { $0.directMemberId != nil }) { channel in
+                        NavigationLink(value: Route.channel(channel.path)) {
+                            ChannelRow(channel: channel)
+                        }
+                    }
+                    Button("New Direct Message", systemImage: "square.and.pencil") {
+                        choosingRecipient = true
+                    }
+                }
+            }
+            .sheet(isPresented: $choosingRecipient) {
+                RecipientPicker { channel in path.append(.channel(channel)) }
             }
             .overlay {
                 if store.channels.value == nil, store.channels.isLoading {
@@ -85,11 +101,15 @@ private struct ChannelRow: View {
     var body: some View {
         let last = store.feed(channel.path).value?.last
         HStack(spacing: 12) {
-            Image(systemName: channel.isPrivate == true ? "lock" : "number")
-                .font(.body.weight(.semibold))
-                .foregroundStyle(.secondary)
-                .frame(width: 36, height: 36)
-                .background(.fill.tertiary, in: .rect(cornerRadius: 10))
+            if channel.directMemberId != nil {
+                MemberAvatar(name: channel.displayName, avatar: channel.avatar)
+            } else {
+                Image(systemName: channel.isPrivate == true ? "lock" : "number")
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 36, height: 36)
+                    .background(.fill.tertiary, in: .rect(cornerRadius: 10))
+            }
             VStack(alignment: .leading, spacing: 2) {
                 Text(channel.displayName).font(.body.weight(.semibold))
                 if let last {
@@ -103,5 +123,110 @@ private struct ChannelRow: View {
         .padding(.vertical, 2)
         // Warm the cache so opening the channel is instant.
         .task { if store.feed(channel.path).value == nil { await store.loadFeed(channel.path) } }
+    }
+}
+
+private struct MemberAvatar: View {
+    let name: String
+    let avatar: String?
+
+    var body: some View {
+        AvatarFrame(size: 36, uncropped: false, outlined: true) {
+            if let avatar {
+                RemoteImage(path: avatar) { fallback }
+            } else {
+                fallback
+            }
+        }
+        .accessibilityHidden(true)
+    }
+
+    private var fallback: some View {
+        Text(initials(name))
+            .font(.footnote.weight(.semibold))
+            .foregroundStyle(.secondary)
+            .frame(width: 36, height: 36)
+            .background(.fill.secondary)
+    }
+}
+
+private struct RecipientPicker: View {
+    @Environment(BoardStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    @State private var search = ""
+    @State private var loading = true
+    @State private var opening: String?
+    @State private var error: String?
+    let onOpen: (String) -> Void
+
+    private var matches: [Person] {
+        store.people.filter { person in
+            person.agent == nil && person.id != "family:member:\(store.me.id)" &&
+                (search.isEmpty || "\(person.name) @\(person.handle)".localizedCaseInsensitiveContains(search))
+        }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    ForEach(matches) { person in
+                        Button {
+                            open(person)
+                        } label: {
+                            HStack(spacing: 12) {
+                                MemberAvatar(name: person.name, avatar: person.avatar)
+                                Text(person.name).foregroundStyle(.primary)
+                                Spacer()
+                                if opening == person.id { ProgressView() }
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(opening != nil)
+                    }
+                    if matches.isEmpty {
+                        if loading {
+                            ProgressView()
+                        } else if store.peopleError == nil {
+                            Text(search.isEmpty ? "No other family members yet." : "No matching family members.")
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                } footer: {
+                    Text("Assistants connected to either account can read and reply.")
+                }
+                if let issue = error ?? store.peopleError {
+                    Text(issue).foregroundStyle(.red)
+                }
+            }
+            .navigationTitle("New Direct Message")
+            .navigationBarTitleDisplayMode(.inline)
+            .searchable(text: $search, prompt: "Find a family member")
+            .task { await store.loadPeople(); loading = false }
+            .refreshable { await store.loadPeople() }
+            .interactiveDismissDisabled(opening != nil)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel", role: .cancel) { dismiss() }.disabled(opening != nil)
+                }
+            }
+        }
+    }
+
+    private func open(_ person: Person) {
+        guard opening == nil else { return }
+        opening = person.id
+        error = nil
+        Task {
+            do {
+                let channel = try await store.openDirectMessage(with: person)
+                dismiss()
+                onOpen(channel)
+            } catch {
+                self.error = error.localizedDescription
+                opening = nil
+            }
+        }
     }
 }

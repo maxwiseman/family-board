@@ -10,18 +10,21 @@ export const maxDuration = 300;
 export async function GET(request: Request) {
 	const session = await auth.api.getSession({ headers: request.headers });
 	if (!session) return new Response("Sign in required", { status: 401 });
-	const upstream = await familyBoard(session.user).events(
+	const { upstream, privatePaths } = await familyBoard(session.user).events(
 		request.headers.get("last-event-id"),
 	);
 	if (!upstream.ok || !upstream.body) {
 		return new Response("Live updates unavailable", { status: 502 });
 	}
-	return new Response(scopedEvents(upstream.body, session.user.id), {
-		headers: {
-			"content-type": "text/event-stream; charset=utf-8",
-			"cache-control": "no-cache, no-transform",
-			connection: "keep-alive",
-			"x-accel-buffering": "no",
+	return new Response(
+		scopedEvents(upstream.body, session.user.id, privatePaths),
+		{
+			headers: {
+				"content-type": "text/event-stream; charset=utf-8",
+				"cache-control": "no-cache, no-transform",
+				connection: "keep-alive",
+				"x-accel-buffering": "no",
+			},
 		},
-	});
+	);
 }

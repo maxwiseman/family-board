@@ -19,6 +19,7 @@ protocol BoardService: Sendable {
     func currentUser() async throws -> SessionUser
     func signOut() async
     func channels() async throws -> [Channel]
+    func openDirectMessage(memberID: String) async throws -> Channel
     func threads(channel: String, inline: Bool) async throws -> [Message]
     func thread(id: String) async throws -> ThreadDetail
     func post(channel: String, text: String, attachments: [String]) async throws -> String
@@ -118,6 +119,10 @@ nonisolated struct LiveBoardService: BoardService {
 
     func channels() async throws -> [Channel] {
         try await get("/api/family/channels", as: ChannelsResponse.self).channels
+    }
+
+    func openDirectMessage(memberID: String) async throws -> Channel {
+        try await post("/api/family/channels", ["directMemberId": memberID], as: Channel.self)
     }
 
     func threads(channel: String, inline: Bool) async throws -> [Message] {

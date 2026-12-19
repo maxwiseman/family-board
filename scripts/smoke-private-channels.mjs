@@ -129,20 +129,97 @@ const reaction = (identity, id) =>
 	family(identity, "/threads/" + id + "/reactions", { body: { emoji: "👍" } });
 const task = (identity, channel, text) =>
 	family(identity, "/tasks", { body: { channel, text } });
+
+// Starting from either side, including a native session, must converge on one
+// immutable pair, independent of existing named two-person channels.
+const actorId = (person) => `family:member:${person.id}`;
+const openDM = (identity, directMemberId) =>
+	family(identity, "/channels", { body: { directMemberId } });
+const incoming = await family(bob, "/events", {
+	extra: { accept: "text/event-stream" },
+	signal: AbortSignal.timeout(25000),
+});
+assert.equal(incoming.status, 200);
+const [dm, reverse] = await Promise.all([
+	ok(openDM(alice, actorId(bob))),
+	ok(openDM({ ...bob, bearerOnly: true }, actorId(alice))),
+]);
+assert.equal(dm.path, reverse.path);
+assert.match(dm.path, /^private\/[a-f0-9]{32}$/);
+assert.ok(![path, second.path].includes(dm.path));
+assert.equal(dm.name, "Bob");
+assert.equal(reverse.name, "Alice");
+for (const [person, peer, conversation] of [
+	[alice, bob, dm],
+	[bob, alice, reverse],
+]) {
+	assert.equal(conversation.canManage, false);
+	assert.equal(conversation.private, true);
+	assert.equal(conversation.directMemberId, actorId(peer));
+	assert.deepEqual(
+		(await channels(person)).filter((c) => c.directMemberId === actorId(peer)),
+		[conversation],
+	);
+	await reject(
+		family(person, "/channels?members=" + encodeURIComponent(dm.path)),
+	);
+	await reject(
+		family(person, "/channels", {
+			method: "PATCH",
+			body: { path: dm.path, memberIds: [eve.id] },
+		}),
+	);
+}
+for (const target of [
+	actorId(alice),
+	actorId(bob) + "+codex",
+	"family:member:missing-" + token,
+]) {
+	await reject(openDM(alice, target), [400]);
+}
+await reject(
+	family(alice, "/channels", {
+		body: { directMemberId: actorId(bob), memberIds: [eve.id] },
+	}),
+	[400],
+);
+assert.ok(!(await channels(eve)).some((c) => c.path === dm.path));
+// An already-open stream must discover a DM even before anyone sends a message.
+// It ends after the notice so the client can reconnect with the new grants.
+const notices = await incoming.text();
+assert.ok(notices.includes('"type":"channel.created"'));
+assert.ok(notices.includes(JSON.stringify(dm.path)));
+assert.ok(!notices.includes(actorId(alice)));
+const directPost = await ok(publish(alice, dm.path, "Hello Bob"));
+assert.equal((await ok(thread(bob, directPost.id))).message.text, "Hello Bob");
+await reject(thread(eve, directPost.id));
+await reject(publish(eve, dm.path, "Denied DM"));
+console.log(
+	"PASS DM creation, concurrent reuse, fixed membership and private access.",
+);
+
 const { id } = await ok(publish(alice, path, "Private root " + token));
 const reply = await ok(
 	family(bob, "/threads/" + id, { body: { text: "Private reply" } }),
 );
 const inlineRoute = `/threads?channel=${encodeURIComponent(path)}&replies=inline`;
 const flat = (await ok(family(bob, inlineRoute))).threads;
-assert.deepEqual(flat.map((message) => message.id), [id, reply.id]);
+assert.deepEqual(
+	flat.map((message) => message.id),
+	[id, reply.id],
+);
 assert.equal(flat[1].replyTo.id, id);
 assert.equal(flat[1].replyTo.handle, flat[0].authorHandle);
 const excluded = await family(eve, inlineRoute);
 if (excluded.ok) assert.deepEqual((await excluded.json()).threads, []);
 else assert.ok([403, 404].includes(excluded.status));
-const threaded = (await ok(family(bob, `/threads?channel=${encodeURIComponent(path)}`))).threads;
-assert.deepEqual(threaded.map((message) => message.id), [id]);
+const threaded = (
+	await ok(family(bob, `/threads?channel=${encodeURIComponent(path)}`))
+).threads;
+assert.deepEqual(
+	threaded.map((message) => message.id),
+	[id],
+);
 const privateTask = await ok(task(bob, path, "Private task"));
 await ok(reaction(bob, reply.id));
 const publicPath = "acl-smoke-" + token.slice(0, 8);
@@ -150,13 +227,25 @@ const publicPost = await ok(publish(eve, publicPath, "Public control"));
 await ok(thread(bob, publicPost.id));
 assert.equal((await ok(thread(bob, id))).replies[0].text, "Private reply");
 const edit = (identity, id, text, revision) =>
-	family(identity, "/threads/" + id, { method: "PATCH", body: { text, revision } });
+	family(identity, "/threads/" + id, {
+		method: "PATCH",
+		body: { text, revision },
+	});
 const originalReply = (await ok(thread(bob, id))).replies[0];
 assert.equal(originalReply.canEdit, true);
-await reject(edit(eve, originalReply.id, "Outside member edit", originalReply.revision));
-await reject(edit(alice, originalReply.id, "Other member edit", originalReply.revision));
-await ok(edit(bob, originalReply.id, "Private reply edited", originalReply.revision));
-assert.equal((await ok(thread(alice, id))).replies[0].text, "Private reply edited");
+await reject(
+	edit(eve, originalReply.id, "Outside member edit", originalReply.revision),
+);
+await reject(
+	edit(alice, originalReply.id, "Other member edit", originalReply.revision),
+);
+await ok(
+	edit(bob, originalReply.id, "Private reply edited", originalReply.revision),
+);
+assert.equal(
+	(await ok(thread(alice, id))).replies[0].text,
+	"Private reply edited",
+);
 
 for (const identifier of [id, reply.id, privateTask.id]) {
 	await reject(thread(eve, identifier));
@@ -318,10 +407,71 @@ if (!process.env.PRIVATE_CHANNEL_SMOKE_SKIP_OAUTH) {
 	);
 	const createTool = (memberIds) =>
 		tool(bobAgent, "create_private_channel", {
-			name: `Agent DM ${token}`,
+			name: `Agent private ${token}`,
 			memberIds,
 		});
 	const failed = (r) => r.result?.isError || r.error;
+
+	const tools = await rpc(bobAgent, "tools/list", {});
+	assert.ok(tools.result.tools.some((t) => t.name === "open_direct_message"));
+	const agentDM = (memberId) =>
+		tool(bobAgent, "open_direct_message", { memberId });
+	assert.ok(failed(await agentDM(actorId(bob))));
+	assert.ok(failed(await agentDM(actorId(alice) + "+codex")));
+	assert.ok(failed(await agentDM("family:member:missing-" + token)));
+	assert.deepEqual(
+		JSON.parse((await agentDM(actorId(alice))).result.content[0].text),
+		reverse,
+	);
+	assert.deepEqual(
+		JSON.parse(agentChannels.result.content[0].text).channels.find(
+			(c) => c.path === dm.path,
+		),
+		reverse,
+	);
+	assert.ok(failed(await tool(eveAgent, "read_thread", { id: directPost.id })));
+	const outside = JSON.parse(
+		(await tool(eveAgent, "list_channels", {})).result.content[0].text,
+	);
+	assert.ok(!outside.channels.some((c) => c.path === dm.path));
+	assert.ok(
+		failed(
+			await tool(eveAgent, "post_message", {
+				channel: dm.path,
+				text: "Denied DM",
+			}),
+		),
+	);
+	const started = JSON.parse(
+		(await agentDM(actorId(eve))).result.content[0].text,
+	);
+	assert.equal(started.directMemberId, actorId(eve));
+	assert.equal(started.canManage, false);
+	assert.equal((await ok(openDM(eve, actorId(bob)))).path, started.path);
+	const sent = await tool(bobAgent, "post_message", {
+		channel: started.path,
+		text: "Assistant DM",
+	});
+	const directId = JSON.parse(sent.result.content[0].text).id;
+	const agentFeed = await tool(eveAgent, "list_threads", {
+		channel: started.path,
+	});
+	assert.equal(
+		JSON.parse(agentFeed.result.content[0].text).threads[0].id,
+		directId,
+	);
+	assert.equal(
+		JSON.parse(
+			(await tool(eveAgent, "read_thread", { id: directId })).result.content[0]
+				.text,
+		).message.text,
+		"Assistant DM",
+	);
+	await reject(thread(alice, directId));
+	console.log(
+		"PASS MCP opens, finds, reads and posts to DMs for the connected owner.",
+	);
+
 	assert.ok(
 		failed(await createTool(["family:member:" + alice.id + "+chatgpt"])),
 	);
@@ -410,7 +560,14 @@ assert.ok(!body.includes(`"id":"${after.id}"`));
 assert.ok(!body.includes("After revocation " + token));
 assert.ok(!(await channels(bob)).some((c) => c.path === path));
 await reject(thread(bob, id));
-await reject(edit(bob, originalReply.id, "Revoked author edit", originalReply.revision + 1));
+await reject(
+	edit(
+		bob,
+		originalReply.id,
+		"Revoked author edit",
+		originalReply.revision + 1,
+	),
+);
 
 await reject(reaction(bob, reply.id));
 await reject(family(bob, "/attachments/" + file.id));

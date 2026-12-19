@@ -43,6 +43,7 @@ pub enum AuthPhase {
 pub enum ActiveModal {
     None,
     NewChannel,
+    NewDirectMessage,
     NewTask,
     BlockTask { id: String, channel: String },
     React { id: String },
@@ -81,7 +82,8 @@ pub enum BgEvent {
         result: Result<ThreadDetail, String>,
     },
     Tasks(Result<Vec<Message>, String>),
-    People(Vec<Person>),
+    People(Result<Vec<Person>, String>),
+    DirectMessage(Result<Channel, String>),
     Sent {
         channel: String,
         channel_draft: Option<String>,
@@ -166,6 +168,9 @@ pub struct AppState {
 
     // Composers
     pub channel_composer: TextEdit,
+    channel_drafts: HashMap<String, String>,
+    thread_drafts: HashMap<String, String>,
+    composing_thread: Option<String>,
     pub inline_replies: bool,
     pub reply_target: Option<(String, String)>,
     pub thread_composer: TextEdit,
@@ -175,6 +180,8 @@ pub struct AppState {
     // Modals
     pub modal: ActiveModal,
     pub modal_input: TextEdit,
+    pub dm_pending: bool,
+    pub dm_error: Option<String>,
     pub reaction_picker_error: Option<String>,
     pub edit_error: Option<String>,
     pub edit_pending: bool,
@@ -253,6 +260,9 @@ impl AppState {
             reaction_pending: HashSet::new(),
             reaction_errors: HashMap::new(),
             channel_composer: TextEdit::new(""),
+            channel_drafts: HashMap::new(),
+            thread_drafts: HashMap::new(),
+            composing_thread: None,
             inline_replies: !mock && saved.inline_replies,
             reply_target: None,
             thread_composer: TextEdit::new(""),
@@ -260,6 +270,8 @@ impl AppState {
             send_error: None,
             modal: ActiveModal::None,
             modal_input: TextEdit::new(""),
+            dm_pending: false,
+            dm_error: None,
             reaction_picker_error: None,
             edit_error: None,
             edit_pending: false,
@@ -324,6 +336,7 @@ impl AppState {
     pub fn can_restart_for_update(&self) -> bool {
         !self.sending && !self.edit_pending &&
             self.modal == ActiveModal::None &&
+            self.channel_drafts.is_empty() && self.thread_drafts.is_empty() &&
             self.channel_composer.text.is_empty() &&
             self.thread_composer.text.is_empty()
     }
@@ -396,6 +409,26 @@ impl AppState {
         self.client.token = None;
         self.user = None;
         self.auth = AuthPhase::SignedOut;
+        // Drop pending responses, private conversations and drafts with this session.
+        (self.tx, self.rx) = mpsc::channel();
+        self.channels.clear();
+        self.feeds.clear();
+        self.threads.clear();
+        self.tasks.clear();
+        self.people.clear();
+        self.remote_avatars.clear();
+        self.avatar_inflight.clear();
+        self.active_channel = "general".into();
+        self.channel_drafts.clear();
+        self.thread_drafts.clear();
+        self.channel_composer = TextEdit::new("");
+        self.thread_composer = TextEdit::new("");
+        self.composing_thread = None;
+        self.reply_target = None;
+        self.task_channel_filter = None;
+        self.search_edit = TextEdit::new("");
+        self.dm_pending = false;
+        self.sending = false;
         self.reaction_pending.clear();
         self.reaction_errors.clear();
         self.edit_pending = false;
@@ -482,9 +515,7 @@ impl AppState {
         let tx = self.tx.clone();
         let waker = self.waker.clone();
         thread::spawn(move || {
-            if let Ok(list) = client.people() {
-                Self::emit_from_bg(&tx, &waker, BgEvent::People(list));
-            }
+            Self::emit_from_bg(&tx, &waker, BgEvent::People(client.people()));
         });
     }
 
@@ -560,7 +591,73 @@ impl AppState {
         });
     }
 
+    pub fn is_dm(&self, path: &str) -> bool {
+        self.channels.iter().any(|c| c.path == path && c.direct_member_id.is_some())
+    }
+
+    pub fn conversation_label(&self, path: &str) -> String {
+        let name = self.channel_name(path);
+        if self.is_dm(path) { name.to_owned() } else { format!("#{name}") }
+    }
+
+    pub fn dm_recipients(&self) -> Vec<&Person> {
+        let Some(user) = &self.user else { return vec![] };
+        let me = format!("family:member:{}", user.id);
+        let query = self.modal_input.text.trim().to_lowercase();
+        let mut people: Vec<_> = self.people.iter().filter(|p| {
+            p.agent.is_none() && p.id != me
+                && format!("{} @{}", p.name, p.handle).to_lowercase().contains(&query)
+        }).collect();
+        people.sort_by_cached_key(|p| p.name.to_lowercase());
+        people
+    }
+
+    pub fn open_dm(&mut self, id: &str) {
+        if self.dm_pending { return; }
+        let Some(person) = self.dm_recipients().into_iter().find(|p| p.id == id) else { return };
+        if let Some(channel) = self.channels.iter().find(|c| c.direct_member_id.as_deref() == Some(id)) {
+            let path = channel.path.clone();
+            self.close_modal();
+            self.select_channel(path);
+        } else if self.mock {
+            self.enter_dm(Channel {
+                path: format!("private/mock-{}", person.handle),
+                name: Some(person.name.clone()),
+                direct_member_id: Some(person.id.clone()),
+                avatar: person.avatar.clone(),
+                is_private: Some(true),
+            });
+        } else {
+            self.dm_pending = true;
+            self.dm_error = None;
+            let id = id.to_owned();
+            let client = self.client.clone();
+            let tx = self.tx.clone();
+            let waker = self.waker.clone();
+            thread::spawn(move || {
+                let result = client.open_direct_message(&id);
+                Self::emit_from_bg(&tx, &waker, BgEvent::DirectMessage(result));
+            });
+        }
+    }
+
+    fn enter_dm(&mut self, channel: Channel) {
+        let path = channel.path.clone();
+        self.channels.retain(|c| c.path != path);
+        self.channels.push(channel);
+        self.close_modal();
+        self.select_channel(path);
+        self.start_live_stream();
+    }
+
     pub fn select_channel(&mut self, channel: String) {
+        if self.active_channel != channel {
+            if !self.channel_composer.text.is_empty() {
+                self.channel_drafts.insert(self.active_channel.clone(), self.channel_composer.text.clone());
+            }
+            self.channel_composer = TextEdit::new(self.channel_drafts.remove(&channel).unwrap_or_default());
+            self.send_error = None;
+        }
         self.reply_target = None;
         self.active_channel = channel.clone();
         self.view = MainView::Board;
@@ -598,6 +695,13 @@ impl AppState {
     }
 
     pub fn open_thread(&mut self, id: String) {
+        if self.composing_thread.as_ref() != Some(&id) {
+            if let Some(previous) = self.composing_thread.replace(id.clone())
+                && !self.thread_composer.text.is_empty() {
+                self.thread_drafts.insert(previous, self.thread_composer.text.clone());
+            }
+            self.thread_composer = TextEdit::new(self.thread_drafts.remove(&id).unwrap_or_default());
+        }
         self.selected_thread = Some(id.clone());
         if self.mock {
             if !self.threads.contains_key(&id) {
@@ -760,7 +864,7 @@ impl AppState {
             self.channel_composer = TextEdit::new("");
             return;
         }
-        let settled = settle_mentions(&raw, &self.people);
+        let settled = settle_mentions(&raw, self.people_in(&channel));
         self.sending = true;
         self.send_error = None;
         let draft = self.channel_composer.text.clone();
@@ -843,7 +947,7 @@ impl AppState {
             self.thread_composer = TextEdit::new("");
             return;
         }
-        let settled = settle_mentions(&raw, &self.people);
+        let settled = settle_mentions(&raw, self.people_in(&channel));
         self.sending = true;
         self.send_error = None;
         self.thread_composer = TextEdit::new("");
@@ -984,7 +1088,7 @@ impl AppState {
     }
 
     pub fn close_modal(&mut self) {
-        if self.edit_pending {
+        if self.edit_pending || self.dm_pending {
             return;
         }
         if matches!(self.modal, ActiveModal::EditMessage { .. }) {
@@ -998,6 +1102,11 @@ impl AppState {
         let value = self.modal_input.text.trim().to_string();
         match self.modal.clone() {
             ActiveModal::None => {}
+            ActiveModal::NewDirectMessage => {
+                if let [person] = self.dm_recipients().as_slice() {
+                    self.open_dm(&person.id.clone());
+                }
+            }
             ActiveModal::NewChannel => {
                 let name: String = value
                     .to_ascii_lowercase()
@@ -1092,7 +1201,7 @@ impl AppState {
                     self.edit_error = Some("Write a message before saving.".into());
                     return;
                 }
-                let value = settle_mentions(&value, &self.people);
+                let value = settle_mentions(&value, self.people_in(&channel));
                 if self.mock {
                     let patch = |message: &mut Message| {
                         if message.id == id {
@@ -1203,7 +1312,7 @@ impl AppState {
         };
         let moved = self.channels.remove(from_idx);
         self.channels.insert(to_idx, moved);
-        self.channel_order = self.channels.iter().map(|c| c.path.clone()).collect();
+        self.channel_order = self.channels.iter().filter(|c| c.direct_member_id.is_none()).map(|c| c.path.clone()).collect();
         if !self.mock {
             save_session(&SavedSession {
                 base_url: self.client.base_url.clone(),
@@ -1232,7 +1341,17 @@ impl AppState {
         None
     }
 
-    pub fn mention_suggestions(&self, text: &str) -> Vec<Person> {
+    fn people_in(&self, path: &str) -> impl Iterator<Item = &Person> {
+        let peer = self.channels.iter().find(|c| c.path == path)
+            .and_then(|channel| channel.direct_member_id.as_deref());
+        let me = self.user.as_ref().map(|user| format!("family:member:{}", user.id));
+        self.people.iter().filter(move |person| {
+            let owner = person.id.split('+').next();
+            peer.is_none() || owner == peer || owner == me.as_deref()
+        })
+    }
+
+    pub fn mention_suggestions(&self, text: &str, is_thread: bool) -> Vec<Person> {
         let Some((at_pos, query)) = Self::mention_query(text) else {
             return Vec::new();
         };
@@ -1240,9 +1359,13 @@ impl AppState {
             return Vec::new();
         }
         let q = query.to_ascii_lowercase();
-        let mut list: Vec<Person> = self
-            .people
-            .iter()
+        let channel = if is_thread {
+            self.selected_thread.as_ref().and_then(|id| self.threads.get(id))
+                .map_or(&self.active_channel, |thread| &thread.message.channel)
+        } else {
+            &self.active_channel
+        };
+        let mut list: Vec<Person> = self.people_in(channel)
             .filter(|p| {
                 q.is_empty()
                     || p.name.to_ascii_lowercase().contains(&q)
@@ -1421,6 +1544,9 @@ impl AppState {
                             },
                         );
                     }
+                    for url in list.iter().filter_map(|channel| channel.avatar.as_deref()) {
+                        self.ensure_avatar(url);
+                    }
                     self.channels = list;
                     self.apply_channel_order();
                     self.status_error = None;
@@ -1455,7 +1581,19 @@ impl AppState {
                 BgEvent::Tasks(Err(err)) => {
                     self.status_error = Some(err);
                 }
-                BgEvent::People(list) => {
+                BgEvent::DirectMessage(result) => {
+                    self.dm_pending = false;
+                    match result {
+                        Ok(channel) => self.enter_dm(channel),
+                        Err(error) => self.dm_error = Some(error),
+                    }
+                }
+                BgEvent::People(Err(error)) => {
+                    if self.modal == ActiveModal::NewDirectMessage {
+                        self.dm_error = Some(error);
+                    }
+                }
+                BgEvent::People(Ok(list)) => {
                     let urls: Vec<String> = list.iter().filter_map(|p| p.avatar.clone()).collect();
                     self.people = list;
                     for url in urls {
@@ -1472,6 +1610,9 @@ impl AppState {
                     match result {
                         Ok(()) => {
                             self.send_error = None;
+                            if channel_draft.is_some() && self.channel_drafts.get(&channel) == channel_draft.as_ref() {
+                                self.channel_drafts.remove(&channel);
+                            }
                             if self.active_channel == channel && channel_draft.as_ref() == Some(&self.channel_composer.text) {
                                 self.channel_composer = TextEdit::new("");
                                 self.reply_target = None;

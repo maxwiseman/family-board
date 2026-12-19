@@ -163,7 +163,7 @@ struct TaskDetailCard: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 TaskBadge(state: task.state)
-                Text("#\(store.channelName(message.channel))")
+                Text(store.conversationLabel(message.channel))
                     .font(.caption.weight(.medium))
                     .foregroundStyle(.secondary)
                 Spacer()

@@ -29,7 +29,7 @@ struct Composer: View {
 
     private var suggestions: [Person] {
         guard let query = mentionQuery?.lowercased() else { return [] }
-        return store.people.filter {
+        return store.people(in: channel).filter {
             query.isEmpty || "\($0.name) \($0.handle) \($0.agent.map(Agents.label) ?? "")".lowercased().contains(query)
         }
         .prefix(6).map { $0 }

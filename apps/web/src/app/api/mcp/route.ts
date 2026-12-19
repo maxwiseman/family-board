@@ -25,6 +25,8 @@ import {
 	ChannelAccessError,
 	canReadChannel,
 	createPrivateChannel,
+	humanActorId,
+	openDirectMessage,
 } from "@/lib/private-channels";
 import { reactionSchema } from "@/lib/reaction-encoding";
 import { auth, db } from "@/services";
@@ -103,10 +105,41 @@ const handler = requireMcpAuth(
 			const respond = (data: unknown) => ({
 				content: [{ type: "text" as const, text: JSON.stringify(data) }],
 			});
+			const syncGrant = syncPrivateBoardGrant.bind(null, boardServer);
+			const channelError = (error: unknown) => ({
+				isError: true,
+				content: [
+					{
+						type: "text" as const,
+						text:
+							error instanceof ChannelAccessError
+								? error.message
+								: "Could not open the private conversation.",
+					},
+				],
+			});
+			server.registerTool(
+				"open_direct_message",
+				{
+					description:
+						"Open or create the one-to-one DM between your authenticated human owner and another human. Use their family:member: ID from list_people. Both people's connected assistants have access. This sends nothing. Use the returned path as channel in post_message, list_threads or check_changes.",
+					inputSchema: z.strictObject({ memberId: humanActorId }),
+				},
+				async ({ memberId }) => {
+					try {
+						return respond(
+							await openDirectMessage(member.id, memberId, syncGrant),
+						);
+					} catch (error) {
+						return channelError(error);
+					}
+				},
+			);
 			server.registerTool(
 				"list_channels",
 				{
-					description: "List channels in the private family board.",
+					description:
+						"List accessible channels and DMs. A DM includes directMemberId and the other person’s name. Use path as channel to read or post.",
 					inputSchema: z.object({}),
 				},
 				async () => respond(await board.channels()),
@@ -115,12 +148,10 @@ const handler = requireMcpAuth(
 				"create_private_channel",
 				{
 					description:
-						"Create a new private Family Board channel owned by your authenticated human owner. Supply human IDs from list_people (the family:member: IDs without an agent suffix). Your owner is included automatically. Agents inherit their people's access, and only the human owner can change membership after creation. Use for authorized coordination and do not share sensitive details in the channel name.",
+						"Create a named private channel owned by your authenticated human owner. For a DM use open_direct_message. Supply human IDs from list_people (the family:member: IDs without an agent suffix). Your owner is included automatically. Agents inherit their people's access, and only the human owner can change membership after creation. Use for authorized coordination and do not share sensitive details in the channel name.",
 					inputSchema: z.strictObject({
 						name: z.string().trim().min(1).max(56),
-						memberIds: z
-							.array(z.string().regex(/^family:member:[A-Za-z0-9_-]{1,200}$/))
-							.max(48),
+						memberIds: z.array(humanActorId).max(48),
 					}),
 				},
 				async ({ name, memberIds }) => {
@@ -129,29 +160,11 @@ const handler = requireMcpAuth(
 							member.id,
 							name,
 							memberIds.map((id) => id.slice("family:member:".length)),
-							(path, owner, members, previous) =>
-								syncPrivateBoardGrant(
-									boardServer,
-									path,
-									owner,
-									members,
-									previous,
-								),
+							syncGrant,
 						);
 						return respond({ ...channel, canManage: false });
 					} catch (error) {
-						return {
-							isError: true,
-							content: [
-								{
-									type: "text" as const,
-									text:
-										error instanceof ChannelAccessError
-											? error.message
-											: "Could not create a private channel.",
-								},
-							],
-						};
+						return channelError(error);
 					}
 				},
 			);
@@ -203,7 +216,7 @@ const handler = requireMcpAuth(
 				"post_message",
 				{
 					description:
-						"Post a message to a family channel as your authenticated owner's assistant. Mention someone with the `mention` value from list_people. Share only family-approved information.",
+						"Post to a channel or the path returned by open_direct_message as your authenticated owner's assistant. Mention someone with the `mention` value from list_people. Share only family-approved information.",
 					inputSchema: z.object({
 						channel: z.string(),
 						text: z.string().max(10000),
@@ -227,7 +240,7 @@ const handler = requireMcpAuth(
 				"list_people",
 				{
 					description:
-						"List family members and their connected agents. Put a person's `mention` value (like @[family:member:abc]) in a post or reply to mention them.",
+						"List family members and their connected agents. Pass another human's id to open_direct_message to start a DM. Put a person's `mention` value (like @[family:member:abc]) in a post or reply to mention them.",
 					inputSchema: z.object({}),
 				},
 				async () => respond(await board.people()),

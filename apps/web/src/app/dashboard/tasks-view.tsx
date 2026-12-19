@@ -52,14 +52,7 @@ import { Skeleton } from "@family-board/ui/components/skeleton";
 import { Spinner } from "@family-board/ui/components/spinner";
 import { Textarea } from "@family-board/ui/components/textarea";
 import { cn } from "@family-board/ui/lib/utils";
-import {
-	Bot,
-	ChevronDown,
-	Hash,
-	ListTodo,
-	MessageSquare,
-	Plus,
-} from "lucide-react";
+import { Bot, ChevronDown, ListTodo, MessageSquare, Plus } from "lucide-react";
 import {
 	type FormEvent,
 	type HTMLAttributes,
@@ -243,7 +236,7 @@ export function TasksView({
 						</EmptyMedia>
 						<EmptyTitle>
 							{channel
-								? `No tasks in #${channelLabel(channel, channelLabels)}`
+								? `No tasks in ${channelLabel(channel, channelLabels)}`
 								: "No tasks yet"}
 						</EmptyTitle>
 						<EmptyDescription>
@@ -393,7 +386,6 @@ export function TasksToolbar({
 		<div className="ml-auto flex items-center gap-2">
 			<DropdownMenu>
 				<DropdownMenuTrigger render={<Button variant="outline" size="sm" />}>
-					<Hash data-icon="inline-start" />
 					<span className="max-w-28 truncate sm:max-w-none">
 						{channel ? channelLabel(channel, channelLabels) : "All channels"}
 					</span>
@@ -410,7 +402,7 @@ export function TasksToolbar({
 							</DropdownMenuRadioItem>
 							{channels.map((path) => (
 								<DropdownMenuRadioItem key={path} value={path}>
-									#{channelLabel(path, channelLabels)}
+									{channelLabel(path, channelLabels)}
 								</DropdownMenuRadioItem>
 							))}
 						</DropdownMenuRadioGroup>
@@ -539,7 +531,6 @@ function TaskCard({
 					<TaskBadge state={info.state} />
 				) : null}
 				<span className="flex shrink-0 items-center gap-0.5">
-					<Hash className="size-3" />
 					{channelName}
 				</span>
 				{(task.replyCount ?? 0) > 0 && (
@@ -670,7 +661,6 @@ function NewTaskDialog({
 										/>
 									}
 								>
-									<Hash data-icon="inline-start" />
 									{channelLabel(channel, channelLabels)}
 									<ChevronDown data-icon="inline-end" className="ml-auto" />
 								</DropdownMenuTrigger>
@@ -682,7 +672,7 @@ function NewTaskDialog({
 										>
 											{channels.map((path) => (
 												<DropdownMenuRadioItem key={path} value={path}>
-													#{channelLabel(path, channelLabels)}
+													{channelLabel(path, channelLabels)}
 												</DropdownMenuRadioItem>
 											))}
 										</DropdownMenuRadioGroup>

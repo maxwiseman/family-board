@@ -79,6 +79,7 @@ import {
 	useBoardQuery,
 } from "./board-api";
 import { Composer } from "./composer";
+import { DirectMessageDialog, MemberAvatar } from "./direct-messages";
 
 import { useLiveBoard } from "./live";
 import { MessageRow } from "./message-row";
@@ -121,6 +122,7 @@ export default function Dashboard({
 		target: "channel" | "thread";
 		message: string;
 	}>();
+	const [dmDialogOpen, setDmDialogOpen] = useState(false);
 	const [channelDialogOpen, setChannelDialogOpen] = useState(false);
 	const [managing, setManaging] = useState<Channel | null>(null);
 	const [channelOrder, setChannelOrder] = useState<string[]>([]);
@@ -157,7 +159,13 @@ export default function Dashboard({
 		"/api/family/tasks",
 		revision,
 	);
-	const liveStatus = useLiveBoard();
+	const liveStatus = useLiveBoard(
+		(channelQuery.data?.channels ?? [])
+			.filter((c) => c.private)
+			.map((c) => c.path)
+			.sort()
+			.join(","),
+	);
 	const detailQuery = useBoardQuery<Thread>(
 		view !== "settings" && selected
 			? `/api/family/threads/${encodeURIComponent(selected)}`
@@ -178,6 +186,21 @@ export default function Dashboard({
 		[channelQuery.data],
 	);
 	const channelName = channelLabel(channel, channelLabels);
+	const directMessages = (channelQuery.data?.channels ?? []).filter(
+		(c) => c.directMemberId,
+	);
+	const dmPeers = new Map(
+		directMessages.map((c) => [c.path, c.directMemberId]),
+	);
+	function dmParticipants(path: string) {
+		const peer = dmPeers.get(path);
+		return peer ? [`family:member:${session.user.id}`, peer] : undefined;
+	}
+	const dm = channelInfo?.directMemberId ? channelInfo : undefined;
+	function conversationLabel(path: string) {
+		const name = channelLabel(path, channelLabels);
+		return dmPeers.has(path) ? name : `#${name}`;
+	}
 	const previouslyVisible = useRef(new Set<string>());
 	useEffect(() => {
 		if (!channelQuery.data) return;
@@ -212,9 +235,19 @@ export default function Dashboard({
 		);
 	}, [channelQuery.data, channel, channelOrder]);
 
+	const sidebarChannels = channelPaths.filter((path) => !dmPeers.has(path));
+	const taskLabels = Object.fromEntries(
+		channelPaths.map((path) => [
+			path,
+			dmPeers.has(path)
+				? `DM with ${channelLabel(path, channelLabels)}`
+				: conversationLabel(path),
+		]),
+	);
+
 	function reorderChannel(from: string, to: string) {
 		if (from === to) return;
-		const list = [...channelPaths];
+		const list = [...sidebarChannels];
 		const fromIndex = list.indexOf(from);
 		const toIndex = list.indexOf(to);
 		if (fromIndex === -1 || toIndex === -1) return;
@@ -302,8 +335,10 @@ export default function Dashboard({
 	return (
 		<SidebarProvider className="h-dvh">
 			<AppSidebar
-				channels={channelPaths}
+				channels={sidebarChannels}
 				channelLabels={channelLabels}
+				directMessages={directMessages}
+				onNewDM={() => setDmDialogOpen(true)}
 				activeChannel={channel}
 				view={view}
 				loading={channelQuery.loading}
@@ -361,14 +396,16 @@ export default function Dashboard({
 										channel={taskChannel}
 										onChannelChange={setTaskChannel}
 										channels={channelPaths}
-										channelLabels={channelLabels}
+										channelLabels={taskLabels}
 									/>
 								)}
 							</>
 						) : (
 							<>
 								<h1 className="bg-muted flex min-w-0 items-center gap-1 rounded-full py-1.5 pr-3.5 pl-2.5 text-sm font-medium">
-									{channelInfo?.private ? (
+									{dm ? (
+										<MemberAvatar person={dm} />
+									) : channelInfo?.private ? (
 										<LockKeyhole className="size-3.5 shrink-0" />
 									) : (
 										<Hash className="text-muted-foreground size-3.5 shrink-0" />
@@ -394,7 +431,7 @@ export default function Dashboard({
 											value={search}
 											onChange={(event) => setSearch(event.target.value)}
 											placeholder="Search"
-											aria-label={`Search #${channelName}`}
+											aria-label={`Search ${conversationLabel(channel)}`}
 										/>
 										{search && (
 											<InputGroupAddon align="inline-end">
@@ -443,7 +480,7 @@ export default function Dashboard({
 							loading={tasksQuery.loading}
 							error={tasksQuery.error}
 							channel={taskChannel}
-							channelLabels={channelLabels}
+							channelLabels={taskLabels}
 							selected={selected}
 							onOpenTask={openThread}
 						/>
@@ -452,6 +489,7 @@ export default function Dashboard({
 							<ChannelFeed
 								key={channel}
 								channel={channelName}
+								dm={dm}
 								messages={messages}
 								searching={!!search.trim()}
 								loading={threadQuery.loading}
@@ -502,8 +540,9 @@ export default function Dashboard({
 								key={`channel-${channel}`}
 								focusRequest={composerFocus}
 								channel={channel}
+								dmParticipants={dmParticipants(channel)}
 								autoFocus
-								placeholder={`Message #${channelName}`}
+								placeholder={`Message ${conversationLabel(channel)}`}
 								pending={pending}
 								error={
 									postError?.target === "channel"
@@ -532,10 +571,8 @@ export default function Dashboard({
 								{detailQuery.data?.message.task ? "Task" : "Thread"}
 							</h2>
 							<span className="text-muted-foreground truncate text-sm">
-								#
-								{channelLabel(
+								{conversationLabel(
 									detailQuery.data?.message.channel ?? channel,
-									channelLabels,
 								)}
 							</span>
 							{detailQuery.data && !detailQuery.data.message.task && (
@@ -579,6 +616,9 @@ export default function Dashboard({
 							<Composer
 								key={`thread-${selected}`}
 								channel={detailQuery.data.message.channel}
+								dmParticipants={dmParticipants(
+									detailQuery.data.message.channel,
+								)}
 								autoFocus
 								placeholder="Reply…"
 								pending={pending}
@@ -591,6 +631,20 @@ export default function Dashboard({
 					</Panel>
 				)}
 			</SidebarInset>
+			{dmDialogOpen && (
+				<DirectMessageDialog
+					ownerId={session.user.id}
+					onClose={() => setDmDialogOpen(false)}
+					onOpen={(conversation) => {
+						const channels = channelQuery.data?.channels ?? [];
+						if (!channels.some((c) => c.path === conversation.path))
+							channelQuery.setData({ channels: [...channels, conversation] });
+						setDmDialogOpen(false);
+						selectChannel(conversation.path);
+						refresh();
+					}}
+				/>
+			)}
 			<NewChannelDialog
 				open={channelDialogOpen}
 				ownerId={session.user.id}
@@ -627,6 +681,7 @@ function Panel({ className, ...props }: React.ComponentProps<"section">) {
 
 function ChannelFeed({
 	channel,
+	dm,
 	messages,
 	searching,
 	loading,
@@ -636,6 +691,7 @@ function ChannelFeed({
 	onOpenThread,
 }: {
 	channel: string;
+	dm?: Channel;
 	messages: Message[];
 	searching: boolean;
 	loading: boolean;
@@ -666,12 +722,27 @@ function ChannelFeed({
 											</EmptyMedia>
 											<EmptyTitle>No results</EmptyTitle>
 											<EmptyDescription>
-												Nothing in #{channel} matches your search.
+												No messages match your search.
 											</EmptyDescription>
 										</EmptyHeader>
 									</Empty>
 								</MessageScrollerItem>
 							)
+						) : dm ? (
+							<MessageScrollerItem className="mt-auto px-3 pt-10 pb-4">
+								<div className="flex items-center gap-3">
+									<MemberAvatar person={dm} size="lg" />
+									<div className="min-w-0">
+										<h2 className="truncate text-xl font-semibold">
+											{channel}
+										</h2>
+										<p className="text-muted-foreground text-sm">
+											Only you, {channel}, and the assistants connected to
+											either account can read and reply.
+										</p>
+									</div>
+								</div>
+							</MessageScrollerItem>
 						) : (
 							<MessageScrollerItem className="mt-auto px-3 pt-10 pb-4">
 								<div className="flex flex-col gap-1">

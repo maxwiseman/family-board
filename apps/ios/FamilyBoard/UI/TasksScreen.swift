@@ -171,7 +171,7 @@ struct TasksScreen: View {
                     ContentUnavailableView {
                         Label(emptyTitle, systemImage: "checklist")
                     } description: {
-                        Text(selectedChannel.map { "No matching tasks in #\($0)." } ?? "Tap + to add a task for the family or an agent.")
+                        Text(selectedChannel.map { "No matching tasks in \(store.conversationLabel($0))." } ?? "Tap + to add a task for the family or an agent.")
                     } actions: {
                         Button("New Task") { showingNewTask = true }
                             .buttonStyle(.glassProminent)
@@ -200,14 +200,14 @@ struct TasksScreen: View {
                                 selectedChannel = name
                             } label: {
                                 if selectedChannel == name {
-                                    Label("#\(store.channelName(name))", systemImage: "checkmark")
+                                    Label(store.conversationLabel(name), systemImage: "checkmark")
                                 } else {
-                                    Text("#\(store.channelName(name))")
+                                    Text(store.conversationLabel(name))
                                 }
                             }
                         }
                     } label: {
-                        Label(selectedChannel.map { "#\(store.channelName($0))" } ?? "All Channels", systemImage: "line.3.horizontal.decrease")
+                        Label(selectedChannel.map { store.conversationLabel($0) } ?? "All Channels", systemImage: "line.3.horizontal.decrease")
                     }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
@@ -319,7 +319,7 @@ private struct TaskRow: View {
             }
 
             HStack(spacing: 8) {
-                Text("#\(store.channelName(message.channel))")
+                Text(store.conversationLabel(message.channel))
                     .font(.caption.weight(.medium))
                     .foregroundStyle(.secondary)
 
@@ -369,7 +369,7 @@ private struct NewTaskSheet: View {
                 Section("Channel") {
                     Picker("Channel", selection: $channel) {
                         ForEach(channels, id: \.self) { name in
-                            Text("#\(store.channelName(name))").tag(name)
+                            Text(store.conversationLabel(name)).tag(name)
                         }
                     }
                     .pickerStyle(.menu)

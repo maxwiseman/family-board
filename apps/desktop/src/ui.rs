@@ -356,7 +356,7 @@ fn sidebar_view(s: &AppState, has_traffic_lights: bool, th: &BoardTheme, kit: &K
         );
 
     let mut channel_list = col().key("sidebar-channels").w_full().gap(2.0);
-    for ch in &s.channels {
+    for ch in s.channels.iter().filter(|c| c.direct_member_id.is_none()) {
         let active = s.view == MainView::Board && s.active_channel == ch.path;
         let is_dragging = s.dragging_channel.as_deref() == Some(ch.path.as_str());
         let is_drop_target = s.dragging_channel.is_some()
@@ -431,6 +431,44 @@ fn sidebar_view(s: &AppState, has_traffic_lights: bool, th: &BoardTheme, kit: &K
             row_el = row_el.opacity(0.35);
         }
         channel_list = channel_list.child(row_el);
+    }
+
+    let mut direct_messages = col().key("sidebar-dms").w_full().gap(2.0).child(
+        row().w_full().px(8.0).pb(4.0).center_y().justify_between()
+            .child(text("Direct messages").font(kit.ty.small_medium).color(th.muted_fg))
+            .child(
+                el().key("new-dm-btn").size(22.0, 22.0).radius(6.0).center()
+                    .label("New direct message").help("New direct message")
+                    .hover(th.sidebar_hover).cursor(Cursor::Pointer).no_window_drag()
+                    .child(icon(&PLUS, 14.0).color(th.muted_fg))
+                    .on_press(|s: &mut AppState, tx: &mut Tx| {
+                        tx.instant();
+                        s.modal = ActiveModal::NewDirectMessage;
+                        s.modal_input = TextEdit::new("");
+                        s.modal_input.focused = true;
+                        s.dm_error = None;
+                        s.fetch_people();
+                    }),
+            ),
+    );
+    for dm in s.channels.iter().filter(|c| c.direct_member_id.is_some()) {
+        let active = s.view == MainView::Board && s.active_channel == dm.path;
+        let path = dm.path.clone();
+        direct_messages = direct_messages.child(
+            row().key(format!("dm-{}", dm.path))
+                .w_full().h(34.0).px(8.0).gap(8.0).center_y().radius(8.0)
+                .fill(if active { th.sidebar_accent } else { Color::TRANSPARENT })
+                .hover(if active { th.sidebar_accent } else { th.sidebar_hover })
+                .cursor(Cursor::Pointer).no_window_drag()
+                .child(member_avatar(s, dm.display_name(), dm.avatar.as_deref(), th))
+                .child(
+                    text(dm.display_name().to_owned())
+                        .font(if active { kit.ty.ui_medium } else { kit.ty.ui })
+                        .color(if active { th.sidebar_fg } else { th.muted_fg })
+                        .truncate().grow(1.0),
+                )
+                .on_press(move |s: &mut AppState| s.select_channel(path.clone())),
+        );
     }
 
     let open_tasks = s.open_task_count();
@@ -582,6 +620,7 @@ fn sidebar_view(s: &AppState, has_traffic_lights: bool, th: &BoardTheme, kit: &K
                 .window_drag()
                 .scroll(ScrollSpec { stick_bottom: false })
                 .child(channel_list)
+                .child(direct_messages)
                 .child(
                     col()
                         .key("sidebar-work")
@@ -648,6 +687,8 @@ fn header_pill(th: &BoardTheme, _kit: &Kit, prefix_hash: bool, title: &str) -> E
 
 fn board_panel(s: &AppState, th: &BoardTheme, kit: &Kit) -> El {
     let title = s.channel_name(&s.active_channel);
+    let direct = s.is_dm(&s.active_channel);
+    let label = s.conversation_label(&s.active_channel);
     let search_box = row()
         .key("search-box")
         .w(200.0)
@@ -692,7 +733,7 @@ fn board_panel(s: &AppState, th: &BoardTheme, kit: &Kit) -> El {
                 .center_y()
                 .justify_between()
                 .window_drag()
-                .child(header_pill(th, kit, true, title))
+                .child(header_pill(th, kit, !direct, title))
                 .child(row().gap(6.0).center_y().child(search_box).child(refresh_btn)),
         )
         .child(el().w_full().h(1.0).fill(th.border));
@@ -728,14 +769,17 @@ fn board_panel(s: &AppState, th: &BoardTheme, kit: &Kit) -> El {
             .pb(16.0)
             .gap(4.0)
             .child(
-                text(format!("#{title}"))
+                text(label.clone())
                     .font(TextStyle::new(22.0, 700.0))
                     .color(th.foreground),
             )
             .child(
-                text(format!(
-                    "This is the very beginning of the #{title} channel."
-                ))
+                text(if direct {
+                    format!("Only you, {title}, and the assistants connected to either account can read and reply.")
+                } else {
+                    format!("This is the very beginning of the #{title} channel.")
+                })
+                .wrap()
                 .font(kit.ty.ui)
                 .color(th.muted_fg),
             ),
@@ -798,7 +842,7 @@ fn board_panel(s: &AppState, th: &BoardTheme, kit: &Kit) -> El {
         .scroll(ScrollSpec::stick_bottom())
         .child(feed_col);
 
-    let mentions = s.mention_suggestions(&s.channel_composer.text);
+    let mentions = s.mention_suggestions(&s.channel_composer.text, false);
     let reply_banner = s.reply_target.as_ref().map(|(_, label)| {
         row().key("inline-reply-banner").center_y().justify_between().mx(22.0).px(9.0)
             .radius(8.0).fill(th.card).border(1.0, th.border)
@@ -822,7 +866,7 @@ fn board_panel(s: &AppState, th: &BoardTheme, kit: &Kit) -> El {
         .child(reply_banner.unwrap_or_else(el))
         .child(composer_view(
             "channel-composer",
-            &format!("Message #{title}"),
+            &format!("Message {label}"),
             &s.channel_composer,
             s.sending,
             s.send_error.as_deref(),
@@ -887,6 +931,14 @@ fn remote_avatar(pixels: &Pixels, size: f32, circle: bool, border: Option<Color>
         Some(color) => avatar.border(0.5, color),
         None => avatar,
     }
+}
+
+fn member_avatar(s: &AppState, name: &str, avatar: Option<&str>, th: &BoardTheme) -> El {
+    if let Some(image) = avatar.and_then(|url| s.remote_avatars.get(url)) {
+        return remote_avatar(image, 24.0, true, Some(th.border));
+    }
+    el().size(24.0, 24.0).radius(12.0).center().fill(th.muted)
+        .child(text(initials(name)).font(TextStyle::new(10.0, 500.0)).color(th.muted_fg))
 }
 
 fn sender_avatar(
@@ -1364,7 +1416,7 @@ fn composer_view(
             } else {
                 s.channel_composer.text.clone()
             };
-            let matches = s.mention_suggestions(&text_now);
+            let matches = s.mention_suggestions(&text_now, is_thread);
             if !matches.is_empty() {
                 match ev.key {
                     Key::Down => {
@@ -1601,7 +1653,7 @@ fn tasks_panel(s: &AppState, th: &BoardTheme, kit: &Kit) -> El {
                 .border(1.0, th.border)
                 .cursor(Cursor::Pointer)
                 .child(
-                    text(format!("#{}", ch.display_name()))
+                    text(s.conversation_label(&ch.path))
                         .font(kit.ty.small_medium)
                         .color(if is_on { th.foreground } else { th.muted_fg }),
                 )
@@ -1693,7 +1745,7 @@ fn tasks_panel(s: &AppState, th: &BoardTheme, kit: &Kit) -> El {
             .child(icon(&LIST_TODO, 28.0).color(th.muted_fg))
             .child(
                 text(match &s.task_channel_filter {
-                    Some(ch) => format!("No tasks in #{}", s.channel_name(ch)),
+                    Some(ch) => format!("No tasks in {}", s.conversation_label(ch)),
                     None => "No tasks yet".to_string(),
                 })
                 .font(kit.ty.ui_medium)
@@ -1931,7 +1983,7 @@ fn task_card(
     }
 
     let mut left = row().gap(8.0).center_y().child(
-        text(format!("#{}", s.channel_name(&msg.channel)))
+        text(s.conversation_label(&msg.channel))
             .font(TextStyle::new(11.5, 500.0))
             .color(th.muted_fg),
     );
@@ -1987,7 +2039,7 @@ fn task_card(
 fn thread_panel(s: &AppState, thread_id: &str, th: &BoardTheme, kit: &Kit) -> El {
     let detail = s.threads.get(thread_id);
     let is_task = detail.is_some_and(|d| d.message.task.is_some());
-    let channel_name = s.channel_name(
+    let channel_name = s.conversation_label(
         detail.map_or(s.active_channel.as_str(), |d| &d.message.channel),
     );
 
@@ -2001,7 +2053,7 @@ fn thread_panel(s: &AppState, thread_id: &str, th: &BoardTheme, kit: &Kit) -> El
             if is_task { "Task" } else { "Thread" },
         ))
         .child(
-            text(format!("#{channel_name}"))
+            text(channel_name)
                 .font(kit.ty.small)
                 .color(th.muted_fg),
         );
@@ -2116,7 +2168,7 @@ fn thread_panel(s: &AppState, thread_id: &str, th: &BoardTheme, kit: &Kit) -> El
         .scroll(ScrollSpec::stick_bottom())
         .child(body_content);
 
-    let mentions = s.mention_suggestions(&s.thread_composer.text);
+    let mentions = s.mention_suggestions(&s.thread_composer.text, true);
     let floating_composer = col()
         .key("thread-composer-overlay")
         .absolute(0.0, 0.0)
@@ -2650,6 +2702,12 @@ fn settings_panel(s: &AppState, th: &BoardTheme, kit: &Kit) -> El {
 
 fn modal_overlay(s: &AppState, th: &BoardTheme, kit: &Kit) -> El {
     let (title, desc, placeholder, action_label) = match &s.modal {
+        ActiveModal::NewDirectMessage => (
+            "New direct message",
+            "Assistants connected to either account can read and reply.",
+            "Find a family member",
+            "",
+        ),
         ActiveModal::NewChannel => (
             "New channel",
             "It appears for everyone once you post the first message.",
@@ -2744,50 +2802,72 @@ fn modal_overlay(s: &AppState, th: &BoardTheme, kit: &Kit) -> El {
             .center_y()
             .child(editor.on_submit(|s: &mut AppState, _| s.submit_modal()))
     };
-    let dialog = dialog
-        .child(
-            col()
-                .w_full()
-                .padding(if editing { 10.0 } else { 0.0 })
+    dialog = dialog.child(
+        col()
+            .w_full()
+            .padding(if editing { 10.0 } else { 0.0 })
+            .px(12.0)
+            .radius(10.0)
+            .fill(th.background)
+            .border(1.0, th.input_border)
+            .child(input),
+    );
+    if s.modal == ActiveModal::NewDirectMessage {
+        let recipients = s.dm_recipients();
+        if let Some(error) = &s.dm_error {
+            dialog = dialog.child(text(error).font(kit.ty.small).color(th.destructive).wrap());
+        }
+        if s.dm_pending {
+            dialog = dialog.child(text("Opening…").font(kit.ty.ui).color(th.muted_fg));
+        } else if recipients.is_empty() {
+            let hint = if s.people.is_empty() { "Loading family members…" } else { "No matching family members." };
+            dialog = dialog.child(text(hint).font(kit.ty.ui).color(th.muted_fg));
+        } else {
+            let mut people = col().key("dm-people").w_full().h(40.0 * recipients.len().min(6) as f32)
+                .scroll(ScrollSpec { stick_bottom: false });
+            for person in recipients {
+                let id = person.id.clone();
+                people = people.child(
+                    row().key(format!("dm-person-{id}")).w_full().h(40.0).min_h(40.0)
+                        .center_y().gap(10.0).px(8.0).radius(8.0).hover(th.hover).cursor(Cursor::Pointer)
+                        .child(member_avatar(s, &person.name, person.avatar.as_deref(), th))
+                        .child(text(person.name.clone()).font(kit.ty.ui_medium).color(th.foreground).truncate())
+                        .on_press(move |s: &mut AppState| s.open_dm(&id)),
+                );
+            }
+            dialog = dialog.child(people);
+        }
+    }
+
+    let mut actions = row().w_full().justify_end().gap(8.0);
+    if !s.dm_pending {
+        actions = actions.child(
+            el().key("modal-cancel")
+                .h(32.0)
                 .px(12.0)
-                .radius(10.0)
+                .center()
+                .radius(8.0)
                 .fill(th.background)
-                .border(1.0, th.input_border)
-                .child(input),
-        )
-        .child(
-            row()
-                .w_full()
-                .justify_end()
-                .gap(8.0)
-                .child(
-                    el().key("modal-cancel")
-                        .h(32.0)
-                        .px(12.0)
-                        .center()
-                        .radius(8.0)
-                        .fill(th.background)
-                        .border(1.0, th.border)
-                        .cursor(Cursor::Pointer)
-                        .child(text("Cancel").font(kit.ty.small_medium).color(th.foreground))
-                        .on_press(|s: &mut AppState| s.close_modal()),
-                )
-                .child(
-                    el().key("modal-submit")
-                        .h(32.0)
-                        .px(14.0)
-                        .center()
-                        .radius(8.0)
-                        .fill(th.primary)
-                        .cursor(Cursor::Pointer)
-                        .child(
-                            text(action_label)
-                                .font(kit.ty.small_medium)
-                                .color(th.primary_fg),
-                        )
-                        .on_press(|s: &mut AppState| s.submit_modal()),
-                ),
+                .border(1.0, th.border)
+                .cursor(Cursor::Pointer)
+                .child(text("Cancel").font(kit.ty.small_medium).color(th.foreground))
+                .on_press(|s: &mut AppState| s.close_modal()),
         );
+    }
+    if s.modal != ActiveModal::NewDirectMessage {
+        actions = actions.child(
+            el().key("modal-submit")
+                .h(32.0)
+                .px(14.0)
+                .center()
+                .radius(8.0)
+                .fill(th.primary)
+                .cursor(Cursor::Pointer)
+                .child(text(action_label).font(kit.ty.small_medium).color(th.primary_fg))
+                .on_press(|s: &mut AppState| s.submit_modal()),
+        );
+    }
+    let dialog = dialog.child(actions);
 
     let scrim = el().key("modal-scrim")
         .absolute(0.0, 0.0)
@@ -2796,7 +2876,7 @@ fn modal_overlay(s: &AppState, th: &BoardTheme, kit: &Kit) -> El {
         .center()
         .fill(th.scrim)
         .child(dialog);
-    if editing { scrim.hit() } else { scrim }
+    if editing || s.modal == ActiveModal::NewDirectMessage { scrim.hit() } else { scrim }
 }
 
 #[cfg(test)]
@@ -2825,6 +2905,43 @@ mod reaction_ui_tests {
     }
 
     #[test]
+    fn direct_messages_use_only_other_people_and_keep_their_own_drafts() {
+        let mut state = AppState::new(true);
+        state.channel_composer = TextEdit::new("Public draft");
+        let mut runtime = Runtime::new(state, view, (1180.0, 820.0), Env::new(false, 1.0));
+        runtime.frame(0.0);
+        runtime.click("new-dm-btn");
+        runtime.frame(0.016);
+        assert!(runtime.find("dm-person-family:member:u1").is_none());
+        assert!(runtime.find("dm-person-family:member:u1+claude").is_none());
+        runtime.click("dm-person-family:member:u2");
+        runtime.frame(0.016);
+        let path = runtime.state.active_channel.clone();
+        assert!(runtime.state.is_dm(&path));
+        assert!(runtime.find(&format!("dm-{path}")).is_some());
+        assert!(runtime.find(&format!("ch-{path}")).is_none());
+        assert!(runtime.state.channel_composer.text.is_empty());
+        let mut outsider = runtime.state.people[0].clone();
+        outsider.id = "family:member:outside".into();
+        runtime.state.people.push(outsider);
+        let mentions = runtime.state.mention_suggestions("@", false);
+        assert!(!mentions.iter().any(|p| p.id == "family:member:outside"));
+        assert!(mentions.iter().any(|p| p.id == "family:member:u1+claude"));
+        assert!(runtime.elements().iter().any(|e| e.label.as_deref() == Some("Message Mom")));
+        runtime.state.channel_composer = TextEdit::new("Private draft");
+        runtime.click("ch-general");
+        runtime.frame(0.016);
+        assert_eq!(runtime.state.channel_composer.text, "Public draft");
+        runtime.click("new-dm-btn");
+        runtime.frame(0.016);
+        runtime.click("dm-person-family:member:u2");
+        runtime.frame(0.016);
+        assert_eq!(runtime.state.active_channel, path);
+        assert_eq!(runtime.state.channel_composer.text, "Private draft");
+        assert_eq!(runtime.state.channels.iter().filter(|c| c.direct_member_id.is_some()).count(), 1);
+    }
+
+    #[test]
     fn private_channel_uses_its_name_in_rendered_board_tasks_and_thread() {
         const ROUTE: &str = "private/0123456789abcdef";
         let mut state = AppState::new(true);
@@ -2832,6 +2949,7 @@ mod reaction_ui_tests {
             path: ROUTE.into(),
             name: Some("test-project".into()),
             is_private: Some(true),
+            ..Default::default()
         });
         state.active_channel = ROUTE.into();
         state.selected_thread = Some("7".into());
@@ -2856,6 +2974,7 @@ mod reaction_ui_tests {
             path: ROUTE.into(),
             name: Some("test-project".into()),
             is_private: Some(true),
+            ..Default::default()
         });
         state.task_channel_filter = Some(ROUTE.into());
         let mut runtime = Runtime::new(state, task_view, (1180.0, 740.0), Env::new(false, 1.0));

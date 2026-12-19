@@ -93,6 +93,8 @@ export type Channel = {
 	name?: string;
 	private?: boolean;
 	canManage?: boolean;
+	directMemberId?: string;
+	avatar?: string;
 };
 /** Someone who can be @mentioned: a family member, or one of their agents. */
 export type Person = {
@@ -255,6 +257,10 @@ export function useBoardQuery<T>(path: string | null, revision: number) {
 				? { path, data: cache.get(path)?.data as T, error: undefined }
 				: null;
 	return {
+		// Seed the visible query after a successful mutation while it revalidates.
+		setData(data: T) {
+			if (path) setState({ path, data });
+		},
 		data: current?.data,
 		error: current?.error,
 		loading: !!path && !current,

@@ -7,6 +7,8 @@ nonisolated struct Channel: Codable, Hashable, Sendable, Identifiable {
     let path: String
     var name: String? = nil
     var isPrivate: Bool? = nil
+    var directMemberId: String? = nil
+    var avatar: String? = nil
     var displayName: String {
         if let name, !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return name }
         return Self.fallbackName(for: path)
@@ -18,7 +20,7 @@ nonisolated struct Channel: Codable, Hashable, Sendable, Identifiable {
     var id: String { path }
 
     enum CodingKeys: String, CodingKey {
-        case path, name
+        case path, name, directMemberId, avatar
         case isPrivate = "private"
     }
 }

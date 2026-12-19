@@ -1,11 +1,14 @@
+import { sql } from "drizzle-orm";
 import {
 	boolean,
+	check,
 	index,
 	jsonb,
 	pgTable,
 	primaryKey,
 	text,
 	timestamp,
+	uniqueIndex,
 } from "drizzle-orm/pg-core";
 
 import { oauthClient, user } from "./auth";
@@ -68,13 +71,27 @@ export const eventSubscription = pgTable(
 );
 
 /** Only accounts (never agent identities) own and join private channels. */
-export const privateChannel = pgTable("family_private_channel", {
-	path: text("path").primaryKey(),
-	name: text("name").notNull(),
-	ownerId: text("owner_id")
-		.notNull()
-		.references(() => user.id, { onDelete: "cascade" }),
-});
+export const privateChannel = pgTable(
+	"family_private_channel",
+	{
+		path: text("path").primaryKey(),
+		name: text("name").notNull(),
+		ownerId: text("owner_id")
+			.notNull()
+			.references(() => user.id, { onDelete: "cascade" }),
+		// For a DM these columns store the sorted pair. Neither account manages it.
+		directMemberId: text("direct_member_id").references(() => user.id, {
+			onDelete: "cascade",
+		}),
+	},
+	(table) => [
+		check(
+			"family_dm_member_order",
+			sql`${table.ownerId} COLLATE "C" < ${table.directMemberId}`,
+		),
+		uniqueIndex("family_dm_pair_idx").on(table.ownerId, table.directMemberId),
+	],
+);
 
 export const privateChannelMember = pgTable(
 	"family_private_channel_member",

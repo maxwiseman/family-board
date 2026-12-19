@@ -1,4 +1,4 @@
-import { canReadChannel } from "./private-channels";
+import { canReadChannel, privateChannelsFor } from "./private-channels";
 
 const encoder = new TextEncoder();
 
@@ -10,6 +10,7 @@ const encoder = new TextEncoder();
 export function scopedEvents(
 	source: ReadableStream<Uint8Array>,
 	memberId: string,
+	privatePaths: Set<string>,
 ) {
 	const decoder = new TextDecoder();
 	let buffer = "";
@@ -24,6 +25,26 @@ export function scopedEvents(
 					const frame = buffer.slice(0, boundary);
 					buffer = buffer.slice(boundary + 2);
 					boundary = buffer.indexOf("\n\n");
+					// A new DM has no Board event until someone posts. On heartbeat, notify
+					// the recipient and end the stale stream so it reconnects with access.
+					if (frame.startsWith(": ping")) {
+						const added = (await privateChannelsFor(memberId)).find(
+							(c) => c.directMemberId && !privatePaths.has(c.path),
+						);
+						if (added) {
+							const notice = {
+								type: "channel.created",
+								payload: { channel: added.path },
+							};
+							controller.enqueue(
+								encoder.encode(
+									`event: board\ndata: ${JSON.stringify(notice)}\n\n`,
+								),
+							);
+							controller.terminate();
+							return;
+						}
+					}
 					if (frame.startsWith(":")) {
 						controller.enqueue(encoder.encode(": keepalive\n\n"));
 						continue;

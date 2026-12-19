@@ -25,9 +25,11 @@ function activeQuery(text: string, caret: number) {
  */
 export function useMentions({
 	textarea,
+	dmParticipants,
 	text,
 	setText,
 }: {
+	dmParticipants?: string[];
 	textarea: RefObject<HTMLTextAreaElement | null>;
 	text: string;
 	setText: (text: string) => void;
@@ -38,10 +40,17 @@ export function useMentions({
 	const active = activeQuery(text, caret);
 	const query = useBoardQuery<{ people: Person[] }>("/api/family/people", 0);
 
+	const people = useMemo(() => {
+		const all = query.data?.people ?? [];
+		return dmParticipants
+			? all.filter((p) => dmParticipants.includes(p.id.split("+", 1)[0] ?? ""))
+			: all;
+	}, [query.data, dmParticipants]);
+
 	const matches = useMemo(() => {
 		if (!active) return [];
 		const needle = active.query.toLocaleLowerCase();
-		return (query.data?.people ?? [])
+		return people
 			.filter((person) =>
 				`${person.name} ${person.handle} ${person.agent ? agentLabel(person.agent) : ""}`
 					.toLocaleLowerCase()
@@ -49,7 +58,7 @@ export function useMentions({
 			)
 			.sort((a, b) => Number(!!a.agent) - Number(!!b.agent))
 			.slice(0, 6);
-	}, [active, query.data]);
+	}, [active, people]);
 
 	const open = !!active && matches.length > 0 && dismissed !== active.start;
 
@@ -68,7 +77,7 @@ export function useMentions({
 	}
 
 	return {
-		people: query.data?.people ?? [],
+		people,
 		open,
 		matches,
 		highlight: Math.min(highlight, Math.max(matches.length - 1, 0)),
@@ -127,7 +136,7 @@ export function MentionSuggestions({
 			{matches.map((person, index) => {
 				return (
 					<button
-						key={person.handle}
+						key={person.id}
 						id={`${id}-${index}`}
 						type="button"
 						role="option"

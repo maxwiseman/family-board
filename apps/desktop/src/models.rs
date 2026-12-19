@@ -7,6 +7,9 @@ pub struct Channel {
     pub name: Option<String>,
     #[serde(rename = "private")]
     pub is_private: Option<bool>,
+    #[serde(rename = "directMemberId")]
+    pub direct_member_id: Option<String>,
+    pub avatar: Option<String>,
 }
 
 impl Channel {
@@ -395,8 +398,8 @@ pub fn mention_index(destination: &str) -> Option<usize> {
 }
 
 /// Converts typed `@handle` references into exact `@[actor-id]` tokens before sending.
-pub fn settle_mentions(text: &str, people: &[Person]) -> String {
-    let mut sorted: Vec<&Person> = people.iter().collect();
+pub fn settle_mentions<'a>(text: &str, people: impl Iterator<Item = &'a Person>) -> String {
+    let mut sorted: Vec<_> = people.collect();
     sorted.sort_by(|a, b| b.handle.len().cmp(&a.handle.len()));
     let mut result = text.to_string();
     for person in sorted {

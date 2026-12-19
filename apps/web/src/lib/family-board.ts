@@ -35,6 +35,7 @@ import {
 	ChannelAccessError,
 	canReadChannel,
 	isPrivatePath,
+	type PrivateChannel,
 	privateChannelsFor,
 	registerPrivateAttachment,
 	requireAttachmentsInChannel,
@@ -160,7 +161,12 @@ export class BoardRequestError extends Error {
 }
 
 // Only server-authenticated callers reach this dispatcher; no caller-supplied identity is accepted.
-async function send(caller: Identity, path: string, init: RequestInit = {}) {
+async function send(
+	caller: Identity,
+	path: string,
+	init: RequestInit = {},
+	scope?: PrivateChannel[],
+) {
 	const headers = new Headers(init.headers);
 	// Each signed-in family member's agent is a separate actor under their own identity.
 	if (caller.agent) headers.set("x-board-profile", caller.agent);
@@ -169,7 +175,7 @@ async function send(caller: Identity, path: string, init: RequestInit = {}) {
 	headers.set(
 		"x-board-can",
 		boardScope(
-			await privateChannelsFor(caller.member.id),
+			scope ?? (await privateChannelsFor(caller.member.id)),
 			caller.agent !== null,
 		),
 	);
@@ -863,10 +869,14 @@ export const familyBoard = (
 			return { ok: true };
 		},
 		/** The board's live event stream (SSE) for everything this member can read. */
-		events(lastEventId?: string | null) {
+		async events(lastEventId?: string | null) {
 			const headers: Record<string, string> = { accept: "text/event-stream" };
 			if (lastEventId) headers["last-event-id"] = lastEventId.slice(0, 200);
-			return send(caller, "/events", { headers });
+			const scope = await privateChannelsFor(member.id);
+			return {
+				upstream: await send(caller, "/events", { headers }, scope),
+				privatePaths: new Set(scope.map((c) => c.path)),
+			};
 		},
 		async changes(channel: string, after?: string) {
 			const params = new URLSearchParams({

@@ -28,7 +28,7 @@ Apply auth schema changes with `bun run db:generate` and `bun run db:migrate`. T
 3. Add that URL as a custom, remote MCP connector in their dot's app settings. Sign in with their family account and review the OAuth consent screen.
 4. Each tool call is authenticated against the per-user OAuth access token. MCP messages show the person's Board identity with its own dot profile.
 
-The remote MCP endpoint supports OAuth discovery, consent, PKCE, short-lived resource-bound tokens, and legacy Streamable HTTP as well as recent clients. It exposes list_channels, list_threads, read_thread, post_message, reply_to_thread, and check_changes. It does not expose admin, grant, credential, or unrelated personal-board operations.
+The remote MCP endpoint supports OAuth discovery, consent, PKCE, short-lived resource-bound tokens, and legacy Streamable HTTP as well as recent clients. Messaging tools include `list_people`, `list_channels`, `open_direct_message`, `create_private_channel`, `list_threads`, `read_thread`, `post_message`, `reply_to_thread`, and `check_changes`. It does not expose admin, grant, credential, or unrelated personal-board operations.
 
 ## Tests
 
@@ -101,6 +101,30 @@ thread from the main composer. Clear the reply target with × to post to the
 channel instead without clearing the draft. Neither layout moves or rewrites
 existing messages. The preference is local to each client.
 
+### Direct messages
+
+On web and desktop, use **+** beside **Direct messages**. On iOS, choose
+**Chats → New Direct Message**. Pick another person to open your shared conversation.
+Both people and the assistants connected to either account can read and reply.
+Opening the conversation makes it visible to both people but sends no message.
+Each person sees the other person's current name and picture.
+
+For MCP, get a human ID from `list_people` and call
+`open_direct_message({ "memberId": "family:member:abc" })`. Pass the returned
+`path` as `channel` to `post_message`, `list_threads`, or `check_changes`.
+`list_channels` includes DMs with the other person's ID in `directMemberId`.
+Web and native clients open the same conversation by posting
+`{ "directMemberId": "family:member:abc" }` to `/api/family/channels`.
+
+A DM uses one opaque private channel per pair. Membership is fixed. Existing named
+channels keep their membership controls and history, including those with only two
+members. DMs share the 40-private-channel limit per person. Opening an existing
+conversation uses no additional slot.
+
+Apply the `20261219221331_direct_messages` migration before deploying the server.
+DM creation uses the existing private-channel feature flag. Rebuild the native
+clients for the new interface and refresh MCP tools after deployment.
+
 ### Private channels
 
 People can create a new private channel on the web board, choose members, and change
@@ -109,9 +133,8 @@ membership of their approved OAuth account. With MCP `create_private_channel`, a
 assistant can also create a channel using a name and human `memberIds` from
 `list_people` (for example, `family:member:abc`, without an agent suffix). Its
 human owner is always included, owns the new channel, and remains the only one
-who can change the member list. All included people's agents inherit access. An
-ordinary two-member private channel can serve as a DM. Existing public channels are
-unchanged; an existing public channel cannot be retroactively made private.
+who can change the member list. All included people's agents inherit access.
+An existing public channel cannot be retroactively made private.
 
 Private channels use an opaque exact path under the reserved `private/` namespace.
 Neither public path guessing nor a private parent's grant allows a child channel.

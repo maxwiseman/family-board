@@ -83,6 +83,7 @@ final class BoardStore {
     private(set) var threads: [String: Loadable<ThreadDetail>] = [:]
     var tasks = Loadable<[Message]>()
     private(set) var people: [Person] = []
+    private(set) var peopleError: String?
     private(set) var liveState: LiveState = .connecting
 
     private var liveTask: Task<Void, Never>?
@@ -91,6 +92,22 @@ final class BoardStore {
     init(service: any BoardService, me: SessionUser) {
         self.service = service
         self.me = me
+    }
+
+    func isDirectMessage(_ path: String) -> Bool {
+        channels.value?.first(where: { $0.path == path })?.directMemberId != nil
+    }
+
+    func people(in path: String) -> [Person] {
+        guard let peer = channels.value?.first(where: { $0.path == path })?.directMemberId else { return people }
+        let participants = ["family:member:\(me.id)", peer]
+        return people.filter { person in
+            participants.contains(String(person.id.prefix { $0 != "+" }))
+        }
+    }
+
+    func conversationLabel(_ path: String) -> String {
+        isDirectMessage(path) ? channelName(path) : "#\(channelName(path))"
     }
 
     func channelName(_ path: String) -> String {
@@ -107,7 +124,7 @@ final class BoardStore {
         do {
             var list = try await service.channels()
             if !list.contains(where: { $0.path == "general" }) { list.insert(Channel(path: "general"), at: 0) }
-            channels.value = list
+            setChannels(list)
             channels.error = nil
         } catch { channels.error = error.localizedDescription }
         channels.isLoading = false
@@ -146,7 +163,30 @@ final class BoardStore {
     }
 
     func loadPeople() async {
-        if let list = try? await service.people() { people = list }
+        do {
+            people = try await service.people()
+            peopleError = nil
+        } catch { peopleError = error.localizedDescription }
+    }
+
+    func openDirectMessage(with person: Person) async throws -> String {
+        let channel = try await service.openDirectMessage(memberID: person.id)
+        var list = channels.value ?? []
+        list.removeAll { $0.id == channel.id }
+        list.append(channel)
+        setChannels(list)
+        return channel.path
+    }
+
+    private func setChannels(_ list: [Channel]) {
+        // Event streams only cover the private paths known at connection time.
+        let old = channels.value?.compactMap(\.directMemberId) ?? []
+        let added = !Set(list.compactMap(\.directMemberId)).isSubset(of: old)
+        channels.value = list
+        if added, liveTask != nil {
+            stopLive()
+            startLive()
+        }
     }
 
     // MARK: Writing
@@ -154,7 +194,7 @@ final class BoardStore {
     /// Posts a new thread (or, with `thread`, a reply). Mentions typed as `@handle` are settled
     /// to exact `@[actor-id]` tokens first, so they work for anyone.
     func send(_ text: String, channel: String, thread: String? = nil, attachments: [MessageAttachment] = []) async throws {
-        let settled = Mentions.settle(text, people: people)
+        let settled = Mentions.settle(text, people: people(in: channel))
         let ids = attachments.map(\.id)
         if let thread {
             _ = try await service.reply(to: thread, text: settled, attachments: ids)
@@ -176,7 +216,7 @@ final class BoardStore {
     }
 
     func edit(_ text: String, message: Message, revision: Int, threadID: String?) async throws {
-        let settled = Mentions.settle(text, people: people)
+        let settled = Mentions.settle(text, people: people(in: message.channel))
         let rootID = threadID ?? message.id
         do {
             try await service.edit(id: message.id, text: settled, revision: revision)
