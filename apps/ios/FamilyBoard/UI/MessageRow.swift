@@ -7,6 +7,8 @@ struct MessageRow: View {
     var onOpenThread: (() -> Void)?
     var threadID: String?
     var inlineReplyAction = false
+    /// Off where something else beside the message already says the task's state.
+    var showsTaskBadge = true
     @State private var error: String?
     @State private var reactionBusy = false
     @State private var askingForEmoji = false
@@ -87,7 +89,11 @@ struct MessageRow: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 if !compact { header }
-                if !message.text.isEmpty {
+                if message.deleted == true {
+                    Text(message.text.isEmpty ? "This message was deleted." : message.text)
+                        .italic()
+                        .foregroundStyle(.secondary)
+                } else if !message.text.isEmpty {
                     BoardMessageText(text: message.text, mentions: message.mentions)
                         .font(.body)
                         .textSelection(.enabled)
@@ -165,10 +171,21 @@ struct MessageRow: View {
             }
             if message.task == nil && threadID == nil && message.deleted != true {
                 Button("Make Task", systemImage: "checklist") {
-                    Task { try? await store.makeTask(message) }
+                    makeTask()
                 }
             }
             Button("Copy Text", systemImage: "doc.on.doc") { UIPasteboard.general.string = message.text }
+        }
+    }
+
+    private func makeTask() {
+        error = nil
+        Task {
+            do {
+                try await store.makeTask(message)
+            } catch {
+                self.error = error.localizedDescription
+            }
         }
     }
 
@@ -245,6 +262,8 @@ struct MessageRow: View {
                 .frame(width: 30, height: 30)
                 .contentShape(.rect)
         }
+        // Menus take the app's accent otherwise, putting a blue smiley on every message.
+        .tint(.secondary)
         .accessibilityLabel("Reactions")
         .disabled(reactionBusy)
     }
@@ -278,9 +297,11 @@ struct MessageRow: View {
             }
             Text(message.date, format: .dateTime.hour().minute())
                 .font(.caption)
-                .foregroundStyle(.tertiary)
-            if let task = message.task {
+                .foregroundStyle(.secondary)
+                .layoutPriority(1)
+            if showsTaskBadge, let task = message.task {
                 TaskBadge(state: task.state)
+                    .layoutPriority(1)
             }
         }
         // A named agent says what it is on long-press, like the web app's tooltip.
@@ -427,6 +448,69 @@ struct SenderAvatar: View {
     }
 }
 
+/// Someone from the people list: a member's photo or initials, or an assistant's picture or logo.
+struct PersonAvatar: View {
+    let person: Person
+    var size: CGFloat = 28
+
+    var body: some View {
+        if let agent = person.agent {
+            AvatarFrame(size: size, uncropped: person.showsUncroppedAvatar, outlined: false) {
+                if let path = person.avatar {
+                    RemoteImage(path: path, contentMode: person.showsUncroppedAvatar ? .fit : .fill) {
+                        agentFallback(agent)
+                    }
+                } else {
+                    agentFallback(agent)
+                }
+            }
+        } else {
+            MemberAvatar(name: person.name, avatar: person.avatar, size: size)
+        }
+    }
+
+    @ViewBuilder
+    private func agentFallback(_ agent: String) -> some View {
+        if let logo = Agents.bundledLogo(agent, agentName: person.displayName) {
+            Image(uiImage: logo).resizable().aspectRatio(contentMode: .fill)
+                .frame(width: size, height: size)
+                .clipShape(.circle)
+        } else {
+            let tint = Agents.color(agent, chosen: nil)
+            Image(systemName: "sparkles")
+                .font(.system(size: size * 0.42, weight: .semibold))
+                .foregroundStyle(tint)
+                .frame(width: size, height: size)
+                .background(tint.opacity(0.14), in: .circle)
+        }
+    }
+}
+
+struct MemberAvatar: View {
+    let name: String
+    let avatar: String?
+    var size: CGFloat = 36
+
+    var body: some View {
+        AvatarFrame(size: size, uncropped: false, outlined: true) {
+            if let avatar {
+                RemoteImage(path: avatar) { fallback }
+            } else {
+                fallback
+            }
+        }
+        .accessibilityHidden(true)
+    }
+
+    private var fallback: some View {
+        Text(initials(name))
+            .font(.system(size: size * 0.36, weight: .semibold))
+            .foregroundStyle(.secondary)
+            .frame(width: size, height: size)
+            .background(.fill.secondary)
+    }
+}
+
 /// Keep avatar layout stable without applying a circular mask or border to a transparent image.
 struct AvatarFrame<Content: View>: View {
     let size: CGFloat
@@ -481,20 +565,24 @@ struct TaskBadge: View {
     let state: TaskState
 
     var body: some View {
-        let (label, icon, color): (String, String, Color) = switch state {
-        case .waiting: ("Waiting", "clock", .secondary)
-        case .ready: ("To do", "circle.dashed", .secondary)
-        case .claimed: ("In progress", "circle.dotted.circle", .blue)
-        case .blocked: ("Blocked", "hand.raised.fill", .red)
-        case .completed: ("Done", "checkmark", .green)
-        case .failed: ("Failed", "xmark", .red)
-        case .canceled: ("Canceled", "slash.circle", .secondary)
+        let (label, icon): (String, String) = switch state {
+        case .waiting: ("Waiting", "clock")
+        case .ready: ("To do", "circle.dashed")
+        case .claimed: ("In progress", "circle.dotted.circle")
+        case .blocked: ("Blocked", "hand.raised.fill")
+        case .completed: ("Done", "checkmark")
+        case .failed: ("Failed", "xmark")
+        case .canceled: ("Canceled", "slash.circle")
         }
-        Label(label, systemImage: icon)
-            .font(.caption2.weight(.semibold))
-            .foregroundStyle(color)
-            .padding(.horizontal, 7)
-            .padding(.vertical, 3)
-            .background(color.opacity(0.14), in: .capsule)
+        HStack(spacing: 3) {
+            Image(systemName: icon).accessibilityHidden(true)
+            Text(label)
+        }
+        .font(.caption2.weight(.semibold))
+        .lineLimit(1)
+        .foregroundStyle(state.color)
+        .padding(.horizontal, 7)
+        .padding(.vertical, 3)
+        .background(state.color.opacity(0.14), in: .capsule)
     }
 }

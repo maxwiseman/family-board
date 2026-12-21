@@ -81,6 +81,8 @@ enum Brand {
     static let fill = adaptive(light: 0x3566f0, dark: 0x3566f0)
     static let onFill = Color.white
     static let mentionFill = adaptive(light: 0xe7f0fa, dark: 0x1b2d40)
+    static let blocked = adaptive(light: 0xa65300, dark: 0xffb454)
+    static let done = adaptive(light: 0x1c7a3d, dark: 0x5fd38a)
 
     private static func adaptive(light: UInt32, dark: UInt32) -> Color {
         Color(uiColor: UIColor { traits in
@@ -120,6 +122,19 @@ enum OKLCH {
             return min(max(g, 0), 1)
         }
         return (linear[0], linear[1], linear[2])
+    }
+}
+
+extension TaskState {
+    /// One color per state, shared with the web and desktop apps.
+    var color: Color {
+        switch self {
+        case .claimed: Brand.primary
+        case .blocked: Brand.blocked
+        case .completed: Brand.done
+        case .failed: .red
+        case .waiting, .ready, .canceled: .secondary
+        }
     }
 }
 
@@ -166,7 +181,8 @@ enum Mentions {
             if let who = mentions?[String(match.output.1)] {
                 var chip = AttributedString("@" + label(who))
                 chip.foregroundColor = tint
-                chip.font = .body.weight(.semibold)
+                // Bold at whatever size it sits in, from message text down to a channel preview.
+                chip.inlinePresentationIntent = .stronglyEmphasized
                 output += chip
             } else {
                 output += AttributedString(String(match.output.0))

@@ -32,6 +32,7 @@ import {
 import { Field, FieldLabel } from "@family-board/ui/components/field";
 import { Spinner } from "@family-board/ui/components/spinner";
 import { Textarea } from "@family-board/ui/components/textarea";
+import { cn } from "@family-board/ui/lib/utils";
 import {
 	Check,
 	CircleDashed,
@@ -49,6 +50,7 @@ import { toast } from "sonner";
 import {
 	agentTitle,
 	invalidateBoard,
+	isChannelFeed,
 	type Message,
 	type Person,
 	request,
@@ -58,13 +60,20 @@ import {
 } from "./board-api";
 
 export const TASK_COLUMNS = [
-	{ key: "todo", title: "To do", states: ["waiting", "ready"] },
-	{ key: "doing", title: "In progress", states: ["claimed"] },
-	{ key: "blocked", title: "Blocked", states: ["blocked", "failed"] },
-	{ key: "done", title: "Done", states: ["completed"] },
+	{ key: "todo", icon: "ready", title: "To do", states: ["waiting", "ready"] },
+	{ key: "doing", icon: "claimed", title: "In progress", states: ["claimed"] },
+	{
+		key: "blocked",
+		icon: "blocked",
+		title: "Blocked",
+		states: ["blocked", "failed"],
+	},
+	{ key: "done", icon: "completed", title: "Done", states: ["completed"] },
 ] as const satisfies readonly {
 	key: string;
 	title: string;
+	/** The state whose icon and color head the column. */
+	icon: TaskState;
 	states: readonly TaskState[];
 }[];
 
@@ -73,26 +82,70 @@ const STATE: Record<
 	{
 		label: string;
 		icon: typeof Check;
-		variant: "secondary" | "outline" | "destructive" | "default";
+		/** The state's color, for a bare icon. */
+		ink: string;
+		/** The same color as a soft pill. */
+		pill: string;
 	}
 > = {
-	waiting: { label: "Waiting", icon: Clock, variant: "outline" },
-	ready: { label: "To do", icon: CircleDashed, variant: "outline" },
-	claimed: { label: "In progress", icon: CircleDot, variant: "default" },
-	blocked: { label: "Blocked", icon: Hand, variant: "destructive" },
-	completed: { label: "Done", icon: Check, variant: "secondary" },
-	failed: { label: "Failed", icon: X, variant: "destructive" },
-	canceled: { label: "Canceled", icon: CircleSlash, variant: "outline" },
+	waiting: {
+		label: "Waiting",
+		icon: Clock,
+		ink: "text-muted-foreground",
+		pill: "bg-muted text-muted-foreground",
+	},
+	ready: {
+		label: "To do",
+		icon: CircleDashed,
+		ink: "text-muted-foreground",
+		pill: "bg-muted text-foreground",
+	},
+	claimed: {
+		label: "In progress",
+		icon: CircleDot,
+		ink: "text-status-progress",
+		pill: "bg-status-progress/12 text-status-progress",
+	},
+	blocked: {
+		label: "Blocked",
+		icon: Hand,
+		ink: "text-status-blocked",
+		pill: "bg-status-blocked/12 text-status-blocked",
+	},
+	completed: {
+		label: "Done",
+		icon: Check,
+		ink: "text-status-done",
+		pill: "bg-status-done/12 text-status-done",
+	},
+	failed: {
+		label: "Failed",
+		icon: X,
+		ink: "text-destructive",
+		pill: "bg-destructive/10 text-destructive dark:bg-destructive/20",
+	},
+	canceled: {
+		label: "Canceled",
+		icon: CircleSlash,
+		ink: "text-muted-foreground",
+		pill: "bg-muted text-muted-foreground",
+	},
 };
 
 export function TaskBadge({ state }: { state: TaskState }) {
-	const { label, icon: Icon, variant } = STATE[state];
+	const { label, icon: Icon, pill } = STATE[state];
 	return (
-		<Badge variant={variant}>
+		<Badge variant="secondary" className={pill}>
 			<Icon data-icon="inline-start" />
 			{label}
 		</Badge>
 	);
+}
+
+/** Just the state's colored icon, for headings that already name it. */
+export function TaskStateIcon({ state }: { state: TaskState }) {
+	const { icon: Icon, ink } = STATE[state];
+	return <Icon aria-hidden className={cn("size-4 shrink-0", ink)} />;
 }
 
 export function actorLabel(actor: TaskActor | null | undefined) {
@@ -113,8 +166,7 @@ function invalidateTask(message: Message) {
 		(path) =>
 			path.startsWith("/api/family/tasks") ||
 			path === `/api/family/threads/${encodeURIComponent(message.id)}` ||
-			path ===
-				`/api/family/threads?channel=${encodeURIComponent(message.channel)}`,
+			isChannelFeed(path, message.channel),
 	);
 }
 

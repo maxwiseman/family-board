@@ -1,4 +1,6 @@
 use std::collections::HashMap;
+
+use chrono::{DateTime, Datelike, Local, NaiveDate, NaiveDateTime};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -46,6 +48,16 @@ pub struct Mention {
     pub owner: Option<String>,
     pub display_name: Option<String>,
     pub agent_color: Option<AgentColor>,
+}
+
+impl Mention {
+    pub fn label(&self) -> String {
+        if self.agent == Some(true) {
+            self.display_name.clone().unwrap_or_else(|| agent_label(&self.name))
+        } else {
+            self.name.clone()
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -218,7 +230,9 @@ impl Message {
     }
 
     pub fn day_key(&self) -> String {
-        self.created_at.get(0..10).unwrap_or("Today").to_string()
+        local_time(&self.created_at)
+            .map(|time| time.date_naive().to_string())
+            .unwrap_or_else(|| "Today".into())
     }
 }
 
@@ -279,6 +293,8 @@ impl LiveStatus {
 pub struct TaskColumnSpec {
     pub key: &'static str,
     pub title: &'static str,
+    /// The state whose icon and color head the column.
+    pub icon: TaskState,
     pub states: &'static [TaskState],
 }
 
@@ -286,21 +302,25 @@ pub const TASK_COLUMNS: &[TaskColumnSpec] = &[
     TaskColumnSpec {
         key: "todo",
         title: "To do",
+        icon: TaskState::Ready,
         states: &[TaskState::Waiting, TaskState::Ready],
     },
     TaskColumnSpec {
         key: "doing",
         title: "In progress",
+        icon: TaskState::Claimed,
         states: &[TaskState::Claimed],
     },
     TaskColumnSpec {
         key: "blocked",
         title: "Blocked",
+        icon: TaskState::Blocked,
         states: &[TaskState::Blocked, TaskState::Failed],
     },
     TaskColumnSpec {
         key: "done",
         title: "Done",
+        icon: TaskState::Completed,
         states: &[TaskState::Completed],
     },
 ];
@@ -365,13 +385,8 @@ pub fn render_mentions(text: &str, mentions: Option<&HashMap<String, Mention>>) 
         if let Some(end) = after.find(']') {
             let id = &after[..end];
             if let Some(m) = map.get(id) {
-                let label = if m.agent == Some(true) {
-                    m.display_name.clone().unwrap_or_else(|| agent_label(&m.name))
-                } else {
-                    m.name.clone()
-                };
                 // Escape Markdown punctuation from editable display names, not just brackets.
-                let label = label.chars().flat_map(|c| {
+                let label = m.label().chars().flat_map(|c| {
                     [c.is_ascii_punctuation().then_some('\\'), Some(c)].into_iter().flatten()
                 }).collect::<String>();
                 if m.agent == Some(true) {
@@ -438,26 +453,141 @@ pub fn settle_mentions<'a>(text: &str, people: impl Iterator<Item = &'a Person>)
     result
 }
 
-/// Formats `2026-12-11T05:35:00Z` -> `5:35 AM` (compact, dependency-free).
+fn local_time(iso: &str) -> Option<DateTime<Local>> {
+    DateTime::parse_from_rfc3339(iso).ok().map(|time| time.with_timezone(&Local))
+}
+
+/// Formats `2026-12-11T05:35:00Z` as a wall-clock time where the reader is, like `5:35 AM`.
 pub fn format_iso_time(iso: &str) -> String {
-    let Some(t_pos) = iso.find('T') else {
-        return String::new();
+    local_time(iso).map(|time| time.format("%-I:%M %p").to_string()).unwrap_or_default()
+}
+
+/// "Today", "Yesterday", or "Friday, December 11" for a [`Message::day_key`].
+pub fn day_label(day_key: &str) -> String {
+    day_label_on(day_key, Local::now().date_naive())
+}
+
+fn day_label_on(day_key: &str, today: NaiveDate) -> String {
+    let Ok(day) = day_key.parse::<NaiveDate>() else {
+        return day_key.to_string();
     };
-    let time_part = &iso[t_pos + 1..];
-    if time_part.len() < 5 {
-        return String::new();
+    if day == today {
+        "Today".into()
+    } else if today.pred_opt() == Some(day) {
+        "Yesterday".into()
+    } else if day.year() == today.year() {
+        day.format("%A, %B %-d").to_string()
+    } else {
+        day.format("%A, %B %-d, %Y").to_string()
     }
-    let Ok(hour24) = time_part[0..2].parse::<u32>() else {
-        return String::new();
+}
+
+/// Messages this close together from one sender share a single avatar and name, as on the web.
+const GROUP_WINDOW_MINUTES: i64 = 5;
+
+/// Whether `next` can drop its avatar and name because it directly continues `previous`.
+pub fn continues(previous: &Message, next: &Message) -> bool {
+    let close = match (local_time(&previous.created_at), local_time(&next.created_at)) {
+        (Some(a), Some(b)) => (b - a).num_minutes() < GROUP_WINDOW_MINUTES,
+        _ => false,
     };
-    let Ok(min) = time_part[3..5].parse::<u32>() else {
-        return String::new();
+    close
+        && previous.author == next.author
+        && previous.day_key() == next.day_key()
+        && previous.reply_count.unwrap_or(0) == 0
+        && previous.task.is_none()
+        && next.task.is_none()
+        && previous.reply_to.is_none()
+        && next.reply_to.is_none()
+}
+
+pub fn now_iso() -> String {
+    Local::now().to_rfc3339()
+}
+
+/// Moves a sample-data timestamp so the day it was written for (2026-12-11) is always today.
+pub fn mock_time(iso: &str) -> String {
+    let moved = || {
+        let time = iso.trim_end_matches('Z').parse::<NaiveDateTime>().ok()?;
+        let offset = time.date() - NaiveDate::from_ymd_opt(2026, 12, 11)?;
+        let day = Local::now().date_naive() + offset;
+        Some(day.and_time(time.time()).and_local_timezone(Local).earliest()?.to_rfc3339())
     };
-    let (hour12, suffix) = match hour24 {
-        0 => (12, "AM"),
-        1..=11 => (hour24, "AM"),
-        12 => (12, "PM"),
-        _ => (hour24 - 12, "PM"),
-    };
-    format!("{hour12}:{min:02} {suffix}")
+    moved().unwrap_or_else(|| iso.to_string())
+}
+
+/// A message as plain text, for places too small for Markdown (task cards).
+pub fn plain_text(text: &str, mentions: Option<&HashMap<String, Mention>>) -> String {
+    let lines: Vec<String> = text
+        .lines()
+        .filter(|line| !line.trim_start().starts_with("```"))
+        .map(|line| {
+            let line = line.trim();
+            let line = match line.trim_start_matches('#') {
+                rest if rest.len() < line.len() && rest.starts_with(' ') => rest.trim_start(),
+                _ => line,
+            };
+            let line = ["> ", "- ", "* ", "+ "].iter().find_map(|m| line.strip_prefix(m)).unwrap_or(line);
+            let line = ["[ ] ", "[x] ", "[X] "].iter().find_map(|m| line.strip_prefix(m)).unwrap_or(line);
+            unlink(line).replace("**", "").replace("~~", "").replace('`', "")
+        })
+        .collect();
+    let text = lines.join("\n").trim().to_string();
+    let Some(mentions) = mentions else { return text };
+    mentions.iter().fold(text, |text, (id, who)| {
+        text.replace(&format!("@[{id}]"), &format!("@{}", who.label()))
+    })
+}
+
+/// Turns `[label](url)` into `label`.
+fn unlink(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut rest = line;
+    while let Some(open) = rest.find('[') {
+        let link = rest[open..].find("](").map(|i| open + i).and_then(|mid| {
+            let end = mid + rest[mid..].find(')')?;
+            (!rest[open + 1..mid].contains([']', '['])).then_some((mid, end))
+        });
+        let Some((mid, end)) = link else {
+            out.push_str(&rest[..=open]);
+            rest = &rest[open + 1..];
+            continue;
+        };
+        out.push_str(rest[..open].trim_end_matches('!'));
+        out.push_str(&rest[open + 1..mid]);
+        rest = &rest[end + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
+pub fn format_size(bytes: usize) -> String {
+    match bytes {
+        0..1024 => format!("{bytes} B"),
+        1024..1_048_576 => format!("{} KB", bytes.div_ceil(1024)),
+        _ => format!("{:.1} MB", bytes as f64 / 1_048_576.0),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn day_labels_are_relative_to_today() {
+        let today = NaiveDate::from_ymd_opt(2027, 1, 1).unwrap();
+        assert_eq!(day_label_on("2027-01-01", today), "Today");
+        assert_eq!(day_label_on("2026-12-31", today), "Yesterday");
+        assert_eq!(day_label_on("2026-12-11", today), "Friday, December 11, 2026");
+    }
+
+    #[test]
+    fn plain_text_names_mentions_and_drops_markdown() {
+        let mentions = HashMap::from([(
+            "family:member:u2".to_string(),
+            Mention { name: "Mom".into(), agent: None, owner: None, display_name: None, agent_color: None },
+        )]);
+        let text = "## Ask @[family:member:u2]\n- [ ] the **campsite** `dates` from [here](https://a.test) a[0]";
+        assert_eq!(plain_text(text, Some(&mentions)), "Ask @Mom\nthe campsite dates from here a[0]");
+    }
 }

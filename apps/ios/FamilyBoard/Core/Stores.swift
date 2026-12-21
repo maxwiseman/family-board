@@ -107,7 +107,8 @@ final class BoardStore {
     }
 
     func conversationLabel(_ path: String) -> String {
-        isDirectMessage(path) ? channelName(path) : "#\(channelName(path))"
+        // Private channels have ordinary names, not #slugs.
+        isDirectMessage(path) || path.hasPrefix("private/") ? channelName(path) : "#\(channelName(path))"
     }
 
     func channelName(_ path: String) -> String {

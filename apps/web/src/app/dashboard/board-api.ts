@@ -173,6 +173,12 @@ export function invalidateBoard(match: (path: string) => boolean) {
 		if (match(subscriber.path)) subscriber.reload();
 }
 
+/** Matches a channel's message list in either reply layout (`&replies=inline` or not). */
+export function isChannelFeed(path: string, channel: string) {
+	const feed = `/api/family/threads?channel=${encodeURIComponent(channel)}`;
+	return path === feed || path.startsWith(`${feed}&`);
+}
+
 export function setLiveConnected(connected: boolean) {
 	liveConnected = connected;
 }
@@ -278,8 +284,10 @@ const APP_LOGOS: Record<string, string> = {
 	dots: "/agent-logos/dots.png",
 };
 
-export function agentLogo(agent: string) {
+export function agentLogo(agent: string, displayName?: string | null) {
 	const key = agent.toLowerCase().split("/")[0] ?? "";
+	// Dots connects through ChatGPT, so only the name it gave itself tells it apart.
+	if (displayName && /^dots?$/i.test(displayName.trim())) return APP_LOGOS.dots;
 	if (APP_LOGOS[key]) return APP_LOGOS[key];
 	return KNOWN_AGENT_LOGOS.has(key) ? `/api/family/avatars/${key}` : null;
 }

@@ -32,12 +32,14 @@ import {
 export function MemberAvatar({
 	person,
 	size = "sm",
+	className,
 }: {
 	person: { name?: string; avatar?: string };
 	size?: "sm" | "default" | "lg";
+	className?: string;
 }) {
 	return (
-		<Avatar size={size}>
+		<Avatar size={size} className={className}>
 			{person.avatar && <AvatarImage src={person.avatar} alt="" />}
 			<AvatarFallback aria-hidden="true">
 				{initials(person.name ?? "")}

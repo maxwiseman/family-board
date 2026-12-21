@@ -113,7 +113,9 @@ export function ConnectInstructions({ name }: { name: string }) {
 						{steps.map((step, index) => (
 							<Item key={step.title} size="sm">
 								<ItemMedia variant="icon">
-									<span className="text-sm font-medium">{index + 1}</span>
+									<span className="w-3 text-center text-sm font-medium tabular-nums">
+										{index + 1}
+									</span>
 								</ItemMedia>
 								<ItemContent>
 									<ItemTitle>{step.title}</ItemTitle>

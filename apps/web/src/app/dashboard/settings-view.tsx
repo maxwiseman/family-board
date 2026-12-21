@@ -72,6 +72,7 @@ import {
 	TabsList,
 	TabsTrigger,
 } from "@family-board/ui/components/tabs";
+import { cn } from "@family-board/ui/lib/utils";
 import { Pencil, Plug } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { type FormEvent, useRef, useState } from "react";
@@ -136,29 +137,20 @@ export function SettingsView({
 					</TabsList>
 					<TabsContent value="profile" className="pt-4">
 						<ProfileSettings user={user} onSaved={onProfileSaved} />
-						<div className="mt-6 flex flex-col gap-2 rounded-xl border p-4">
-							<label htmlFor="reply-layout" className="font-medium">
-								Reply layout
-							</label>
-							<p
-								id="reply-layout-help"
-								className="text-muted-foreground text-sm"
-							>
-								Choose where replies appear in your conversations.
-							</p>
-							<select
-								id="reply-layout"
-								aria-describedby="reply-layout-help"
-								className="bg-background w-fit rounded-md border p-2 text-sm"
-								value={inlineReplies ? "inline" : "panel"}
-								onChange={(event) =>
-									onReplyLayoutChange(event.target.value === "inline")
-								}
-							>
-								<option value="inline">In the channel</option>
-								<option value="panel">Separate thread panel</option>
-							</select>
-						</div>
+						<Card className="mt-6">
+							<CardHeader>
+								<CardTitle>Reply layout</CardTitle>
+								<CardDescription>
+									Choose where replies appear in your conversations.
+								</CardDescription>
+							</CardHeader>
+							<CardContent>
+								<ReplyLayoutPicker
+									inline={inlineReplies}
+									onChange={onReplyLayoutChange}
+								/>
+							</CardContent>
+						</Card>
 					</TabsContent>
 					<TabsContent value="assistants" className="flex flex-col gap-6 pt-4">
 						<ConnectedAssistants />
@@ -167,6 +159,78 @@ export function SettingsView({
 				</Tabs>
 			</div>
 		</div>
+	);
+}
+
+const REPLY_LAYOUTS = [
+	{ inline: true, title: "In the channel", hint: "Replies join the feed" },
+	{ inline: false, title: "Side panel", hint: "Each thread opens beside it" },
+];
+
+/** Picks a reply layout from small pictures of each, since the names alone don't say much. */
+function ReplyLayoutPicker({
+	inline,
+	onChange,
+}: {
+	inline: boolean;
+	onChange: (inline: boolean) => void;
+}) {
+	return (
+		<fieldset className="grid grid-cols-2 gap-3">
+			<legend className="sr-only">Reply layout</legend>
+			{REPLY_LAYOUTS.map((layout) => (
+				<label
+					key={layout.title}
+					className="has-checked:ring-primary ring-border hover:bg-muted/50 has-focus-visible:outline-ring flex cursor-pointer flex-col gap-3 rounded-2xl p-3 ring-1 outline-offset-2 transition-colors has-checked:ring-2 has-focus-visible:outline-2"
+				>
+					<input
+						type="radio"
+						name="reply-layout"
+						className="sr-only"
+						checked={inline === layout.inline}
+						onChange={() => onChange(layout.inline)}
+					/>
+					<span
+						aria-hidden
+						className="bg-muted flex h-20 gap-1.5 overflow-hidden rounded-xl p-2"
+					>
+						<span className="bg-card flex flex-1 flex-col justify-center gap-1.5 rounded-lg p-2">
+							<PreviewLine className="w-3/4" />
+							{layout.inline && <PreviewLine reply className="ml-3 w-1/2" />}
+							<PreviewLine className="w-2/3" />
+						</span>
+						{!layout.inline && (
+							<span className="bg-card flex w-2/5 flex-col justify-center gap-1.5 rounded-lg p-2">
+								<PreviewLine className="w-full" />
+								<PreviewLine reply className="w-3/4" />
+							</span>
+						)}
+					</span>
+					<span className="flex flex-col gap-0.5">
+						<span className="text-sm font-medium">{layout.title}</span>
+						<span className="text-muted-foreground text-xs">{layout.hint}</span>
+					</span>
+				</label>
+			))}
+		</fieldset>
+	);
+}
+
+function PreviewLine({
+	reply,
+	className,
+}: {
+	reply?: boolean;
+	className?: string;
+}) {
+	return (
+		<span
+			className={cn(
+				"h-1.5 rounded-full",
+				reply ? "bg-primary" : "bg-foreground/15",
+				className,
+			)}
+		/>
 	);
 }
 
@@ -487,6 +551,7 @@ function ConnectedAssistants() {
 									<ItemMedia>
 										<AgentAvatar
 											agent={agent.profile}
+											name={agent.displayName}
 											avatar={agent.avatar}
 											avatarCrop={agent.avatarCrop}
 										/>
@@ -769,6 +834,7 @@ function AgentPictureDialog({
 						<AgentAvatar
 							size="lg"
 							agent={agent.profile}
+							name={agent.displayName}
 							avatar={image ?? agent.avatar}
 							avatarCrop={avatarCrop}
 						/>

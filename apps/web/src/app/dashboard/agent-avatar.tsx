@@ -13,6 +13,7 @@ import { agentLogo, logoPadding } from "./board-api";
 /** Show a custom image as a circle or fit it without a mask or a decorative ring. */
 export function AgentAvatar({
 	agent,
+	name,
 	avatar,
 	avatarCrop,
 	size = "default",
@@ -20,13 +21,15 @@ export function AgentAvatar({
 	fallbackClassName,
 }: {
 	agent: string;
+	/** The name the agent gave itself, which can pick its logo. */
+	name?: string | null;
 	avatar?: string | null;
 	avatarCrop?: boolean;
 	size?: "sm" | "default" | "lg";
 	className?: string;
 	fallbackClassName?: string;
 }) {
-	const src = avatar || agentLogo(agent);
+	const src = avatar || agentLogo(agent, name);
 	const uncropped = !!avatar && avatarCrop === false;
 	return (
 		<Avatar

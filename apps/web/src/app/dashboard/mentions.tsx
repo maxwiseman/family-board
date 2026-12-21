@@ -155,6 +155,7 @@ export function MentionSuggestions({
 							<AgentAvatar
 								size="sm"
 								agent={person.agent}
+								name={person.displayName}
 								avatar={person.avatar}
 								avatarCrop={person.avatarCrop}
 							/>

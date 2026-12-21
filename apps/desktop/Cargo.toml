@@ -12,6 +12,7 @@ serde_json = "1"
 unicode-segmentation = "1"
 ureq = { version = "2", features = ["json"] }
 dirs = "6"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 ring = "0.17"
 velopack = { version = "=1.2.161", features = ["public-utils"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }

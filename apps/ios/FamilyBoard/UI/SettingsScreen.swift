@@ -15,11 +15,14 @@ struct SettingsScreen: View {
             List {
                 Section {
                     HStack(spacing: 14) {
-                        Text(initials(store.me.name))
-                            .font(.title3.weight(.semibold))
-                            .foregroundStyle(Brand.onFill)
-                            .frame(width: 52, height: 52)
-                            .background(Brand.fill.gradient, in: .circle)
+                        AvatarFrame(size: 52, uncropped: false, outlined: false) {
+                            if let image = store.me.image {
+                                RemoteImage(path: image) { myInitials }
+                            } else {
+                                myInitials
+                            }
+                        }
+                        .accessibilityHidden(true)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(store.me.name).font(.headline)
                             Text(store.me.email).font(.subheadline).foregroundStyle(.secondary)
@@ -54,11 +57,7 @@ struct SettingsScreen: View {
                     Section("Family") {
                         ForEach(peopleOnly) { person in
                             HStack(spacing: 10) {
-                                Text(initials(person.name))
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(.secondary)
-                                    .frame(width: 28, height: 28)
-                                    .background(.fill.secondary, in: .circle)
+                                PersonAvatar(person: person)
                                 VStack(alignment: .leading, spacing: 1) {
                                     Text(person.name)
                                     Text("@\(person.handle)").font(.caption).foregroundStyle(.secondary)
@@ -73,16 +72,7 @@ struct SettingsScreen: View {
                         ForEach(agentsOnly) { agent in
                             HStack(spacing: 10) {
                                 let name = agent.displayName ?? Agents.label(agent.agent ?? agent.name)
-                                let tint = agent.agent.map { Agents.color($0, chosen: nil) } ?? Brand.primary
-                                if let path = agent.avatar {
-                                    AvatarFrame(size: 28, uncropped: agent.showsUncroppedAvatar, outlined: false) {
-                                        RemoteImage(path: path, contentMode: agent.showsUncroppedAvatar ? .fit : .fill) {
-                                            agentFallback(agent, tint: tint)
-                                        }
-                                    }
-                                } else {
-                                    agentFallback(agent, tint: tint)
-                                }
+                                PersonAvatar(person: agent)
                                 VStack(alignment: .leading, spacing: 1) {
                                     HStack(spacing: 4) {
                                         Text(name).fontWeight(.medium)
@@ -114,21 +104,12 @@ struct SettingsScreen: View {
         }
     }
 
-    @ViewBuilder
-    private func agentFallback(_ agent: Person, tint: Color) -> some View {
-        if let key = agent.agent, let logo = Agents.bundledLogo(key, agentName: agent.displayName) {
-            Image(uiImage: logo)
-                .resizable()
-                .aspectRatio(contentMode: .fill)
-                .frame(width: 28, height: 28)
-                .clipShape(.circle)
-        } else {
-            Image(systemName: "sparkles")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(tint)
-                .frame(width: 28, height: 28)
-                .background(tint.opacity(0.14), in: .circle)
-        }
+    private var myInitials: some View {
+        Text(initials(store.me.name))
+            .font(.title3.weight(.semibold))
+            .foregroundStyle(Brand.onFill)
+            .frame(width: 52, height: 52)
+            .background(Brand.fill.gradient)
     }
 
     private var liveLabel: String {

@@ -38,10 +38,10 @@ struct TasksScreen: View {
 
         var tint: Color {
             switch self {
-            case .inProgress: .blue
-            case .todo: .secondary
-            case .blocked: .red
-            case .done: .green
+            case .inProgress: TaskState.claimed.color
+            case .todo: TaskState.ready.color
+            case .blocked: TaskState.blocked.color
+            case .done: TaskState.completed.color
             }
         }
 
@@ -296,6 +296,16 @@ private struct TaskRow: View {
     @Environment(BoardStore.self) private var store
     let message: Message
 
+    /// Whoever is working on it, else whoever it's for. Otherwise the row shows who posted it.
+    private var holder: Person? {
+        guard let actor = message.task?.claim?.actor ?? message.task?.for else { return nil }
+        return store.people.first { $0.id == actor.id }
+    }
+
+    private func holderName(_ person: Person) -> String {
+        person.agent.map { person.displayName ?? Agents.label($0) } ?? person.name
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(Mentions.attributed(message.text, mentions: message.mentions, tint: Brand.primary))
@@ -308,14 +318,14 @@ private struct TaskRow: View {
                     Text(blocked.reason).lineLimit(2)
                 }
                 .font(.caption)
-                .foregroundStyle(.red)
+                .foregroundStyle(TaskState.blocked.color)
             } else if let result = message.task?.result, !result.isEmpty {
                 HStack(spacing: 5) {
                     Image(systemName: "checkmark")
                     Text(result).lineLimit(2)
                 }
                 .font(.caption)
-                .foregroundStyle(.green)
+                .foregroundStyle(TaskState.completed.color)
             }
 
             HStack(spacing: 8) {
@@ -335,8 +345,12 @@ private struct TaskRow: View {
                 Spacer()
 
                 HStack(spacing: 5) {
-                    SenderAvatar(message: message, size: 18)
-                    Text(message.owner ?? message.senderName)
+                    if let holder {
+                        PersonAvatar(person: holder, size: 18)
+                    } else {
+                        SenderAvatar(message: message, size: 18)
+                    }
+                    Text(holder.map(holderName) ?? message.senderName)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)

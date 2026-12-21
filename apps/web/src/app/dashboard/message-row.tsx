@@ -27,6 +27,7 @@ import {
 	formatTime,
 	initials,
 	invalidateBoard,
+	isChannelFeed,
 	request,
 } from "./board-api";
 import { MessageMarkdown } from "./message-markdown";
@@ -42,6 +43,7 @@ function SenderAvatar({ message }: { message: BoardMessage }) {
 		return (
 			<AgentAvatar
 				agent={message.agent}
+				name={message.agentName}
 				avatar={message.avatar}
 				avatarCrop={message.avatarCrop}
 				className="mt-0.5"
@@ -94,10 +96,9 @@ export function MessageRow({
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify(edit),
 			});
-			const channelPath = `/api/family/threads?channel=${encodeURIComponent(message.channel)}`;
 			invalidateBoard(
 				(path) =>
-					path === channelPath ||
+					isChannelFeed(path, message.channel) ||
 					path.startsWith("/api/family/threads/") ||
 					path.startsWith("/api/family/tasks"),
 			);
@@ -187,7 +188,7 @@ export function MessageRow({
 										, {message.owner}'s assistant
 									</TooltipContent>
 								</Tooltip>
-								<span className="text-muted-foreground shrink-0">
+								<span className="text-muted-foreground min-w-0 truncate">
 									via {message.owner}
 								</span>
 							</>
@@ -201,7 +202,7 @@ export function MessageRow({
 							{formatTime(message.createdAt)}
 						</time>
 						{message.task && (
-							<span className="ml-1 self-center">
+							<span className="ml-1 shrink-0 self-center">
 								<TaskBadge state={message.task.state} />
 							</span>
 						)}
@@ -260,11 +261,17 @@ export function MessageRow({
 					</form>
 				) : (
 					<>
-						{message.text && (
-							<MessageMarkdown
-								text={message.text}
-								mentions={message.mentions}
-							/>
+						{message.deleted ? (
+							<p className="text-muted-foreground italic">
+								{message.text || "This message was deleted."}
+							</p>
+						) : (
+							message.text && (
+								<MessageMarkdown
+									text={message.text}
+									mentions={message.mentions}
+								/>
+							)
 						)}
 						{message.editedAt && (
 							<span className="text-muted-foreground text-xs">(edited)</span>

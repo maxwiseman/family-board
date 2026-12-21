@@ -49,6 +49,25 @@ function mentionTitle(who: Mentions[string]) {
 	return `${who.displayName ? `${who.displayName} from ${kind}` : kind}, ${who.owner}'s assistant`;
 }
 
+/** A message as one run of plain text, for places too small for markdown (task cards). */
+export function messagePlainText(
+	text: string,
+	mentions: Message["mentions"] = {},
+) {
+	return text
+		.replace(/```[^\n]*\n?([\s\S]*?)(?:```|$)/g, "$1")
+		.replace(/!?\[([^\]]*)\]\([^)\s]*\)/g, "$1")
+		.replace(/^\s{0,3}(?:#{1,6}|>|[-*+](?: \[[ xX]\])?)\s+/gm, "")
+		.replace(/(\*\*|__|~~)(?=\S)([\s\S]*?\S)\1/g, "$2")
+		.replace(/(^|[^\w*])([*_])(?=\S)([^*_\n]*\S)\2(?![\w*])/g, "$1$3")
+		.replace(/`([^`\n]+)`/g, "$1")
+		.replace(MENTION, (token, id: string) => {
+			const who = mentions[id];
+			return who ? `@${mentionLabel(who)}` : token;
+		})
+		.trim();
+}
+
 /** Chat-sized headings: a message isn't a document, so `# Title` shouldn't be huge. */
 function heading(Tag: "h1" | "h2" | "h3" | "h4" | "h5" | "h6") {
 	return function Heading({
@@ -68,6 +87,15 @@ function heading(Tag: "h1" | "h2" | "h3" | "h4" | "h5" | "h6") {
 		);
 	};
 }
+
+/**
+ * Streamdown frames tables in a padded box with an empty strip above for its copy button.
+ * Drop the frame and float the button over the header, shown on hover like other row actions.
+ */
+const TABLE_CLASSES = [
+	"[&_[data-streamdown=table-wrapper]]:relative [&_[data-streamdown=table-wrapper]]:my-2 [&_[data-streamdown=table-wrapper]]:gap-0 [&_[data-streamdown=table-wrapper]]:border-0 [&_[data-streamdown=table-wrapper]]:bg-transparent [&_[data-streamdown=table-wrapper]]:p-0",
+	"[&_[data-streamdown=table-wrapper]>div:first-child]:bg-muted [&_[data-streamdown=table-wrapper]>div:first-child]:absolute [&_[data-streamdown=table-wrapper]>div:first-child]:top-1.5 [&_[data-streamdown=table-wrapper]>div:first-child]:right-1.5 [&_[data-streamdown=table-wrapper]>div:first-child]:z-10 [&_[data-streamdown=table-wrapper]>div:first-child]:rounded-md [&_[data-streamdown=table-wrapper]>div:first-child]:opacity-0 [&_[data-streamdown=table-wrapper]>div:first-child]:transition-opacity [&_[data-streamdown=table-wrapper]>div:first-child:focus-within]:opacity-100 [&_[data-streamdown=table-wrapper]:hover>div:first-child]:opacity-100 pointer-coarse:[&_[data-streamdown=table-wrapper]>div:first-child]:opacity-100",
+].join(" ");
 
 /** A message's text as markdown (GitHub-flavored), with @mentions as name chips. */
 export function MessageMarkdown({
@@ -163,7 +191,10 @@ export function MessageMarkdown({
 	return (
 		<Streamdown
 			mode="static"
-			className="space-y-2 leading-relaxed break-words whitespace-normal [&_.contains-task-list]:list-none [&_.contains-task-list]:pl-0 [&>*:first-child]:mt-0 [&>*:last-child]:mb-0"
+			className={cn(
+				TABLE_CLASSES,
+				"space-y-2 leading-relaxed break-words whitespace-normal [&_.contains-task-list]:list-none [&_.contains-task-list]:pl-0 [&>*:first-child]:mt-0 [&>*:last-child]:mb-0",
+			)}
 			components={components}
 			controls={{
 				code: { copy: true, download: false },

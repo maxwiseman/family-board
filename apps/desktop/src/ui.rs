@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use rune::{
-    Color, Cursor, Cx, El, Key, KeyEvent, PayloadHoverPhase, Pixels, ScrollSpec, SurfaceFit,
+    Color, Cursor, Cx, El, Icon, Key, KeyEvent, PayloadHoverPhase, Pixels, ScrollSpec, SurfaceFit,
     SystemMaterial, TextEdit, TextStyle, Tx, auto_grow, col, el, icon, row, secret_input, text,
     text_input,
 };
@@ -12,13 +12,14 @@ struct ChannelDrag(String);
 
 use crate::avatars::agent_logo_pixels;
 use crate::models::{
-    LiveStatus, Message, Person, OTHER_REACTIONS, TASK_COLUMNS, TOOLBAR_REACTIONS, TaskAction, TaskState, actor_label, agent_label,
-    initials, mention_index, render_mentions,
+    LiveStatus, Message, MessageAttachment, OTHER_REACTIONS, Person, TASK_COLUMNS, TOOLBAR_REACTIONS,
+    TaskAction, TaskActor, TaskState, actor_label, agent_label, continues, day_label, format_size,
+    initials, mention_index, plain_text, render_mentions,
 };
 use crate::state::{ActiveModal, AppState, AuthPhase, MainView, SettingsTab, UpdateStatus};
 use crate::theme::{
-    ARROW_UP, BoardTheme, CHECK, HAND, HASH, HOUSE, LIST_TODO, MESSAGE_SQUARE, PAPERCLIP, PLUS,
-    REFRESH, REPLY, SEARCH, SETTINGS, SMILE_PLUS, SPARKLES, X_ICON,
+    ARROW_UP, BoardTheme, CHECK, CIRCLE_DASHED, CIRCLE_DOT, HAND, HASH, HOUSE, LIST_TODO, LOCK,
+    MESSAGE_SQUARE, PAPERCLIP, PLUS, REFRESH, REPLY, SEARCH, SETTINGS, SMILE_PLUS, SPARKLES, X_ICON,
 };
 
 pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
@@ -227,13 +228,15 @@ fn sign_in_view(s: &AppState, th: &BoardTheme, kit: &Kit) -> El {
         .center()
         .fill(th.sidebar)
         .window_drag()
-        .child(card.child(sign_in_btn).child(mock_btn).child(
+        .child({
+            let card = card.child(sign_in_btn).child(mock_btn);
+            // No placeholder otherwise: the card's gap would leave a lopsided bottom edge.
             if matches!(s.update_status, UpdateStatus::Ready(_)) {
-                update_controls(s, th, kit)
+                card.child(update_controls(s, th, kit))
             } else {
-                el()
-            },
-        ))
+                card
+            }
+        })
 }
 
 // MARK: - Signed-in Workspace
@@ -340,7 +343,7 @@ fn sidebar_view(s: &AppState, has_traffic_lights: bool, th: &BoardTheme, kit: &K
                 .color(th.muted_fg),
         )
         .child(
-            el().key("new-channel-btn")
+            el().key("new-channel-btn").label("New channel").help("New channel")
                 .size(22.0, 22.0)
                 .radius(6.0)
                 .center()
@@ -414,7 +417,7 @@ fn sidebar_view(s: &AppState, has_traffic_lights: bool, th: &BoardTheme, kit: &K
                 s.reorder_channel(&drag.0, &drop_path);
             })
             .child(
-                icon(&HASH, 15.0).color(if active { th.sidebar_fg } else { th.muted_fg }),
+                icon(if ch.is_private == Some(true) { &LOCK } else { &HASH }, 15.0).color(if active { th.sidebar_fg } else { th.muted_fg }),
             )
             .child(
                 text(ch.display_name().to_owned())
@@ -456,11 +459,12 @@ fn sidebar_view(s: &AppState, has_traffic_lights: bool, th: &BoardTheme, kit: &K
         let path = dm.path.clone();
         direct_messages = direct_messages.child(
             row().key(format!("dm-{}", dm.path))
-                .w_full().h(34.0).px(8.0).gap(8.0).center_y().radius(8.0)
+                // The avatar shares a center and the name an edge with the icon rows above.
+                .w_full().h(32.0).pl(5.0).pr(8.0).gap(5.0).center_y().radius(8.0)
                 .fill(if active { th.sidebar_accent } else { Color::TRANSPARENT })
                 .hover(if active { th.sidebar_accent } else { th.sidebar_hover })
                 .cursor(Cursor::Pointer).no_window_drag()
-                .child(member_avatar(s, dm.display_name(), dm.avatar.as_deref(), th))
+                .child(member_avatar(s, dm.display_name(), dm.avatar.as_deref(), 21.0, th))
                 .child(
                     text(dm.display_name().to_owned())
                         .font(if active { kit.ty.ui_medium } else { kit.ty.ui })
@@ -583,7 +587,7 @@ fn sidebar_view(s: &AppState, has_traffic_lights: bool, th: &BoardTheme, kit: &K
                 ),
         )
         .child(
-            el().key("nav-settings")
+            el().key("nav-settings").label("Settings").help("Settings")
                 .size(28.0, 28.0)
                 .radius(6.0)
                 .center()
@@ -627,7 +631,7 @@ fn sidebar_view(s: &AppState, has_traffic_lights: bool, th: &BoardTheme, kit: &K
                         .w_full()
                         .gap(4.0)
                         .child(
-                            el().key("sidebar-work-heading").px(8.0).child(
+                            row().key("sidebar-work-heading").w_full().h(22.0).px(8.0).center_y().child(
                                 text("Work")
                                     .font(kit.ty.small_medium)
                                     .color(th.muted_fg),
@@ -665,21 +669,24 @@ fn panel_shell(key: &'static str, th: &BoardTheme) -> El {
         .clip_rounded(16.0)
 }
 
-fn header_pill(th: &BoardTheme, _kit: &Kit, prefix_hash: bool, title: &str) -> El {
+fn header_pill(th: &BoardTheme, _kit: &Kit, prefix: Option<&'static Icon>, title: &str) -> El {
     let mut pill = row()
         .h(32.0)
+        .max_w(420.0)
+        .min_w(0.0)
         .px(13.0)
         .gap(5.0)
         .center_y()
         .radius(999.0)
         .fill(th.muted);
-    if prefix_hash {
-        pill = pill.child(icon(&HASH, 15.0).color(th.muted_fg));
+    if let Some(prefix) = prefix {
+        pill = pill.child(icon(prefix, 15.0).color(th.muted_fg));
     }
     pill.child(
         text(title.to_string())
             .font(TextStyle::new(14.5, 600.0))
-            .color(th.foreground),
+            .color(th.foreground)
+            .truncate(),
     )
 }
 
@@ -689,6 +696,13 @@ fn board_panel(s: &AppState, th: &BoardTheme, kit: &Kit) -> El {
     let title = s.channel_name(&s.active_channel);
     let direct = s.is_dm(&s.active_channel);
     let label = s.conversation_label(&s.active_channel);
+    let prefix = if direct {
+        None
+    } else if s.is_private(&s.active_channel) {
+        Some(&LOCK)
+    } else {
+        Some(&HASH)
+    };
     let search_box = row()
         .key("search-box")
         .w(200.0)
@@ -711,8 +725,7 @@ fn board_panel(s: &AppState, th: &BoardTheme, kit: &Kit) -> El {
                 .on_edit(|s: &mut AppState| &mut s.search_edit),
         );
 
-    let refresh_btn = el()
-        .key("board-refresh")
+    let refresh_btn = el().key("board-refresh").label("Refresh").help("Refresh")
         .size(32.0, 32.0)
         .radius(8.0)
         .center()
@@ -733,7 +746,7 @@ fn board_panel(s: &AppState, th: &BoardTheme, kit: &Kit) -> El {
                 .center_y()
                 .justify_between()
                 .window_drag()
-                .child(header_pill(th, kit, !direct, title))
+                .child(header_pill(th, kit, prefix, title))
                 .child(row().gap(6.0).center_y().child(search_box).child(refresh_btn)),
         )
         .child(el().w_full().h(1.0).fill(th.border));
@@ -777,7 +790,7 @@ fn board_panel(s: &AppState, th: &BoardTheme, kit: &Kit) -> El {
                 text(if direct {
                     format!("Only you, {title}, and the assistants connected to either account can read and reply.")
                 } else {
-                    format!("This is the very beginning of the #{title} channel.")
+                    format!("This is the very beginning of the {label} channel.")
                 })
                 .wrap()
                 .font(kit.ty.ui)
@@ -791,24 +804,11 @@ fn board_panel(s: &AppState, th: &BoardTheme, kit: &Kit) -> El {
     for msg in &visible {
         let day = msg.day_key();
         if last_day.as_deref() != Some(day.as_str()) {
-            let label = if day == "2026-12-11" {
-                "Today".to_string()
-            } else if day == "2026-12-10" {
-                "Yesterday".to_string()
-            } else {
-                day.clone()
-            };
-            feed_col = feed_col.child(day_divider(&day, &label, th, kit));
+            feed_col = feed_col.child(day_divider(&day, &day_label(&day), th, kit));
             last_day = Some(day);
             prev_msg = None;
         }
-        let compact = prev_msg.is_some_and(|p| {
-            p.author == msg.author
-                && p.reply_count.unwrap_or(0) == 0
-                && p.task.is_none()
-                && msg.task.is_none()
-                && p.reply_to.is_none() && msg.reply_to.is_none()
-        });
+        let compact = prev_msg.is_some_and(|previous| continues(previous, msg));
         let active = s.selected_thread.as_deref() == Some(msg.id.as_str());
         feed_col = feed_col.child(message_row(msg, compact, active, true, s, th, kit));
         prev_msg = Some(msg);
@@ -933,12 +933,30 @@ fn remote_avatar(pixels: &Pixels, size: f32, circle: bool, border: Option<Color>
     }
 }
 
-fn member_avatar(s: &AppState, name: &str, avatar: Option<&str>, th: &BoardTheme) -> El {
+fn member_avatar(s: &AppState, name: &str, avatar: Option<&str>, size: f32, th: &BoardTheme) -> El {
     if let Some(image) = avatar.and_then(|url| s.remote_avatars.get(url)) {
-        return remote_avatar(image, 24.0, true, Some(th.border));
+        return remote_avatar(image, size, true, Some(th.border));
     }
-    el().size(24.0, 24.0).radius(12.0).center().fill(th.muted)
-        .child(text(initials(name)).font(TextStyle::new(10.0, 500.0)).color(th.muted_fg))
+    el().size(size, size).radius(size / 2.0).center().fill(th.muted)
+        .child(text(initials(name)).font(TextStyle::new(size * 0.42, 500.0)).color(th.muted_fg))
+}
+
+fn actor_avatar(actor: &TaskActor, size: f32, s: &AppState, th: &BoardTheme) -> El {
+    let person = s.people.iter().find(|person| person.id == actor.id);
+    let avatar = person.and_then(|person| person.avatar.as_deref());
+    if actor.agent != Some(true) {
+        return member_avatar(s, &actor.name, avatar, size, th);
+    }
+    if let Some(pixels) = avatar.and_then(|url| s.remote_avatars.get(url)) {
+        let crop = person.is_none_or(|person| person.avatar_crop != Some(false));
+        return remote_avatar(pixels, size, crop, None);
+    }
+    let circle = el().size(size, size).radius(size / 2.0).clip_rounded(size / 2.0);
+    match agent_logo_pixels(&actor.name, actor.display_name.as_deref()) {
+        Some(pixels) => circle.pixels(pixels),
+        None => circle.center().fill(th.muted)
+            .child(icon(&SPARKLES, size * 0.5).color(th.agent_color(&actor.name, None))),
+    }
 }
 
 fn sender_avatar(
@@ -989,13 +1007,19 @@ fn sender_avatar(
         )
 }
 
-fn task_badge(state: TaskState, th: &BoardTheme) -> El {
-    let (bg, fg) = match state {
-        TaskState::Claimed => (th.primary, th.primary_fg),
-        TaskState::Blocked | TaskState::Failed => (th.destructive_bg, th.destructive),
+/// One color per task state, shared with the web and iOS apps: a soft fill and its ink.
+fn task_colors(state: TaskState, th: &BoardTheme) -> (Color, Color) {
+    match state {
+        TaskState::Claimed => (th.primary_bright.alpha(0.14), th.primary_bright),
+        TaskState::Blocked => (th.warning_bg, th.warning),
+        TaskState::Failed => (th.destructive_bg, th.destructive),
         TaskState::Completed => (th.success_bg, th.success),
         TaskState::Waiting | TaskState::Ready | TaskState::Canceled => (th.muted, th.muted_fg),
-    };
+    }
+}
+
+fn task_badge(state: TaskState, th: &BoardTheme) -> El {
+    let (bg, fg) = task_colors(state, th);
     el().px(7.0)
         .py(2.0)
         .radius(999.0)
@@ -1049,6 +1073,27 @@ fn message_reactions(msg: &Message, s: &AppState, th: &BoardTheme, kit: &Kit) ->
     reactions
 }
 
+/// Says a file is attached. Opening it still needs the web or iPhone app.
+fn attachment_chip(file: &MessageAttachment, th: &BoardTheme, kit: &Kit) -> El {
+    row().child(
+        row()
+            .key(format!("attachment-{}", file.id))
+            .max_w(320.0)
+            .min_w(0.0)
+            .px(10.0)
+            .py(7.0)
+            .gap(8.0)
+            .center_y()
+            .radius(10.0)
+            .fill(th.muted_soft)
+            .border(1.0, th.border)
+            .help("Open Family Board on the web to download this file")
+            .child(icon(&PAPERCLIP, 14.0).color(th.muted_fg))
+            .child(text(file.name.clone()).font(kit.ty.small_medium).color(th.foreground).truncate())
+            .child(text(format_size(file.size)).font(kit.ty.small).color(th.muted_fg)),
+    )
+}
+
 fn message_row(
     msg: &Message,
     compact: bool,
@@ -1099,7 +1144,10 @@ fn message_row(
         content = content.child(meta);
     }
 
-    if !msg.text.is_empty() {
+    if msg.deleted {
+        let label = if msg.text.is_empty() { "This message was deleted." } else { &msg.text };
+        content = content.child(text(label.to_string()).font(kit.ty.ui).color(th.muted_fg));
+    } else if !msg.text.is_empty() {
         let (rendered, mentions) = render_mentions(&msg.text, msg.mentions.as_ref());
         let mut markdown = Markdown::new(&rendered).selectable(true);
         if !mentions.is_empty() {
@@ -1134,6 +1182,10 @@ fn message_row(
                 .link_help(move |url| labels.get(mention_index(url)?).cloned());
         }
         content = content.child(markdown.build(kit).key(format!("md-{}", msg.id)));
+    }
+
+    for file in msg.attachments.iter().flatten().filter(|_| !msg.deleted) {
+        content = content.child(attachment_chip(file, th, kit));
     }
 
     if msg.edited_at.is_some() && !msg.deleted {
@@ -1313,7 +1365,7 @@ fn message_row(
             if allow_open_thread && !msg.deleted {
                 let reply_message = msg.clone();
                 action_bar = action_bar.child(
-                    el().key(format!("msg-reply-btn-{}", msg.id))
+                    el().key(format!("msg-reply-btn-{}", msg.id)).label("Reply").help("Reply")
                         .size(26.0, 26.0)
                         .radius(6.0)
                         .center()
@@ -1332,7 +1384,7 @@ fn message_row(
                 let task_id = msg.id.clone();
                 let task_ch = msg.channel.clone();
                 action_bar = action_bar.child(
-                    el().key(format!("msg-task-btn-{}", msg.id))
+                    el().key(format!("msg-task-btn-{}", msg.id)).label("Make task").help("Make task")
                         .size(26.0, 26.0)
                         .radius(6.0)
                         .center()
@@ -1379,17 +1431,10 @@ fn composer_view(
 ) -> El {
     let can_send = !sending && !edit.text.trim().is_empty();
 
-    let attach_btn = el()
-        .key(format!("{key}-attach"))
-        .size(30.0, 30.0)
-        .radius(15.0)
-        .center()
-        .hover(th.hover)
-        .cursor(Cursor::Pointer)
-        .child(icon(&PAPERCLIP, 16.0).color(th.muted_fg));
-
     let send_btn = el()
         .key(format!("{key}-send"))
+        .label("Send")
+        .help("Send")
         .size(30.0, 30.0)
         .radius(15.0)
         .center()
@@ -1479,11 +1524,11 @@ fn composer_view(
         .fill(th.card)
         .border(1.0, th.input_border)
         .shadow(6.0, 18.0, Color { r: 0.0, g: 0.0, b: 0.0, a: if th.dark { 0.35 } else { 0.08 } })
-        .child(attach_btn)
         .child(
             el().key(format!("{key}-input-wrap"))
                 .grow(1.0)
                 .min_w(0.0)
+                .pl(10.0)
                 .py(5.0)
                 .child(editor),
         )
@@ -1578,8 +1623,9 @@ fn composer_view(
                 .gap(8.0)
                 .center_y()
                 .radius(11.0)
-                .fill(if selected { th.muted } else { Color::TRANSPARENT })
-                .hover(th.muted)
+                // Tinted, so the gray avatar fallbacks stay visible on the selected row.
+                .fill(if selected { th.primary_bright.alpha(0.12) } else { Color::TRANSPARENT })
+                .hover(if selected { th.primary_bright.alpha(0.12) } else { th.hover })
                 .cursor(Cursor::Pointer)
                 .on_press(move |s: &mut AppState, tx: &mut Tx| {
                     tx.instant();
@@ -1619,6 +1665,8 @@ fn composer_view(
 
 // MARK: - Tasks Kanban Board Panel
 
+const COLUMN_MIN_WIDTH: f32 = 212.0;
+
 fn tasks_panel(s: &AppState, th: &BoardTheme, kit: &Kit) -> El {
     let mut filter_bar = row().key("tasks-filters").gap(6.0).center_y().no_window_drag();
     let all_active = s.task_channel_filter.is_none();
@@ -1639,7 +1687,11 @@ fn tasks_panel(s: &AppState, th: &BoardTheme, kit: &Kit) -> El {
             )
             .on_press(|s: &mut AppState| s.task_channel_filter = None),
     );
-    for ch in s.channels.iter().take(4) {
+    // Only channels with something to show, so every one that matters stays reachable.
+    for ch in s.channels.iter().filter(|ch| {
+        s.task_channel_filter.as_deref() == Some(ch.path.as_str())
+            || s.tasks.iter().any(|task| task.channel == ch.path)
+    }) {
         let is_on = s.task_channel_filter.as_deref() == Some(ch.path.as_str());
         let path = ch.path.clone();
         filter_bar = filter_bar.child(
@@ -1691,11 +1743,18 @@ fn tasks_panel(s: &AppState, th: &BoardTheme, kit: &Kit) -> El {
                 .w_full()
                 .h(52.0)
                 .px(16.0)
+                .gap(12.0)
                 .center_y()
-                .justify_between()
                 .window_drag()
-                .child(header_pill(th, kit, false, "Tasks"))
-                .child(row().gap(10.0).center_y().child(filter_bar).child(new_task_btn)),
+                .child(header_pill(th, kit, None, "Tasks"))
+                .child(
+                    el().key("tasks-filter-scroll")
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .scroll_x()
+                        .child(filter_bar),
+                )
+                .child(new_task_btn),
         )
         .child(el().w_full().h(1.0).fill(th.border));
 
@@ -1724,7 +1783,7 @@ fn tasks_panel(s: &AppState, th: &BoardTheme, kit: &Kit) -> El {
                 .fill(th.destructive_bg)
                 .child(text(err.clone()).font(kit.ty.small).color(th.destructive))
                 .child(
-                    el().key("dismiss-drag-err")
+                    el().key("dismiss-drag-err").label("Dismiss").help("Dismiss")
                         .size(22.0, 22.0)
                         .radius(6.0)
                         .center()
@@ -1759,14 +1818,23 @@ fn tasks_panel(s: &AppState, th: &BoardTheme, kit: &Kit) -> El {
     } else {
         // Horizontal scroll viewport so narrow windows / open thread panels can scroll all 4 columns.
         let mut board_row = row()
-            .key("kanban-columns")
-            .h_full()
+            // Columns share the width evenly, and scroll sideways once they reach their minimum.
+            .key("kanban-scroll-x")
+            .w_full()
+            .grow(1.0)
             .min_h(0.0)
+            .scroll_x()
             .padding(14.0)
             .gap(12.0);
 
         for spec in TASK_COLUMNS {
             let col_key = spec.key;
+            let column_icon = match spec.icon {
+                TaskState::Claimed => &CIRCLE_DOT,
+                TaskState::Blocked => &HAND,
+                TaskState::Completed => &CHECK,
+                _ => &CIRCLE_DASHED,
+            };
             let items: Vec<&Message> = filtered
                 .iter()
                 .copied()
@@ -1826,7 +1894,9 @@ fn tasks_panel(s: &AppState, th: &BoardTheme, kit: &Kit) -> El {
 
             let mut column = col()
                 .key(format!("col-{col_key}"))
-                .w(248.0)
+                .w(COLUMN_MIN_WIDTH)
+                .min_w(COLUMN_MIN_WIDTH)
+                .grow(1.0)
                 .h_full()
                 .min_h(0.0)
                 .padding(10.0)
@@ -1851,23 +1921,18 @@ fn tasks_panel(s: &AppState, th: &BoardTheme, kit: &Kit) -> El {
                     row()
                         .w_full()
                         .px(4.0)
+                        .gap(7.0)
                         .center_y()
-                        .justify_between()
+                        .child(icon(column_icon, 15.0).color(task_colors(spec.icon, th).1))
                         .child(
                             text(spec.title)
                                 .font(TextStyle::new(14.5, 600.0))
                                 .color(th.foreground),
                         )
                         .child(
-                            el().px(7.0)
-                                .py(1.0)
-                                .radius(999.0)
-                                .fill(th.card)
-                                .child(
-                                    text(items.len().to_string())
-                                        .font(TextStyle::new(11.0, 500.0))
-                                        .color(th.muted_fg),
-                                ),
+                            text(items.len().to_string())
+                                .font(TextStyle::new(13.0, 400.0))
+                                .color(th.muted_fg),
                         ),
                 )
                 .child(cards);
@@ -1878,12 +1943,7 @@ fn tasks_panel(s: &AppState, th: &BoardTheme, kit: &Kit) -> El {
             board_row = board_row.child(column);
         }
 
-        el().key("kanban-scroll-x")
-            .w_full()
-            .grow(1.0)
-            .min_h(0.0)
-            .scroll_x()
-            .child(board_row)
+        board_row
     };
 
     panel_shell("panel-tasks", th)
@@ -1928,7 +1988,7 @@ fn task_card(
             s.open_thread(id.clone());
         })
         .child(
-            text(msg.text.clone())
+            text(plain_text(&msg.text, msg.mentions.as_ref()))
                 .font(kit.ty.ui)
                 .color(th.foreground)
                 .wrap(),
@@ -1948,12 +2008,12 @@ fn task_card(
                     .gap(5.0)
                     .center_y()
                     .radius(8.0)
-                    .fill(th.destructive_bg)
-                    .child(icon(&HAND, 13.0).color(th.destructive))
+                    .fill(th.warning_bg)
+                    .child(icon(&HAND, 13.0).color(th.warning))
                     .child(
                         text(blocked.reason.clone())
                             .font(TextStyle::new(11.5, 400.0))
-                            .color(th.destructive)
+                            .color(th.warning)
                             .wrap()
                             .grow(1.0),
                     ),
@@ -1982,10 +2042,11 @@ fn task_card(
         }
     }
 
-    let mut left = row().gap(8.0).center_y().child(
+    let mut left = row().grow(1.0).min_w(0.0).gap(8.0).center_y().child(
         text(s.conversation_label(&msg.channel))
             .font(TextStyle::new(11.5, 500.0))
-            .color(th.muted_fg),
+            .color(th.muted_fg)
+            .truncate(),
     );
     if let Some(replies) = msg.reply_count {
         if replies > 0 {
@@ -2003,19 +2064,29 @@ fn task_card(
         }
     }
 
-    let person_label = msg
-        .owner
-        .as_deref()
-        .unwrap_or(&msg.author)
-        .split_whitespace()
-        .next()
-        .unwrap_or(&msg.author)
-        .to_string();
+    // Who it's with: whoever holds it now, else who it's for, else who made it.
+    let actor = msg.task.as_ref().and_then(|task| {
+        task.claim.as_ref().and_then(|claim| claim.actor.as_ref()).or(task.target.as_ref())
+    });
+    let (avatar, person_label) = match actor {
+        Some(actor) => (actor_avatar(actor, 20.0, s, th), actor_label(actor)),
+        None => (
+            sender_avatar(msg, 20.0, remote, th),
+            msg.sender_name(),
+        ),
+    };
+    let person_label = person_label.split(" via ").next().unwrap_or_default();
+    let person_label = if actor.map_or(msg.agent.is_some(), |actor| actor.agent == Some(true)) {
+        person_label
+    } else {
+        person_label.split_whitespace().next().unwrap_or_default()
+    }
+    .to_string();
 
     let right = row()
         .gap(5.0)
         .center_y()
-        .child(sender_avatar(msg, 20.0, remote, th))
+        .child(avatar)
         .child(
             text(person_label)
                 .font(TextStyle::new(11.5, 400.0))
@@ -2027,7 +2098,6 @@ fn task_card(
         row()
             .w_full()
             .center_y()
-            .justify_between()
             .gap(6.0)
             .child(left)
             .child(right),
@@ -2049,7 +2119,7 @@ fn thread_panel(s: &AppState, thread_id: &str, th: &BoardTheme, kit: &Kit) -> El
         .child(header_pill(
             th,
             kit,
-            false,
+            None,
             if is_task { "Task" } else { "Thread" },
         ))
         .child(
@@ -2084,7 +2154,7 @@ fn thread_panel(s: &AppState, thread_id: &str, th: &BoardTheme, kit: &Kit) -> El
         }
     }
     header_right = header_right.child(
-        el().key("close-thread")
+        el().key("close-thread").label("Close thread").help("Close thread")
             .size(28.0, 28.0)
             .radius(8.0)
             .center()
@@ -2147,7 +2217,7 @@ fn thread_panel(s: &AppState, thread_id: &str, th: &BoardTheme, kit: &Kit) -> El
 
         let mut prev: Option<&Message> = None;
         for reply in &d.replies {
-            let compact = prev.is_some_and(|p| p.author == reply.author);
+            let compact = prev.is_some_and(|previous| continues(previous, reply));
             body_content = body_content.child(message_row(reply, compact, false, false, s, th, kit));
             prev = Some(reply);
         }
@@ -2180,7 +2250,7 @@ fn thread_panel(s: &AppState, thread_id: &str, th: &BoardTheme, kit: &Kit) -> El
             "Reply in thread",
             &s.thread_composer,
             s.sending,
-            None,
+            s.thread_error.as_ref().filter(|(id, _)| id == thread_id).map(|(_, error)| error.as_str()),
             &mentions,
             s.mention_highlight,
             true,
@@ -2230,7 +2300,7 @@ fn task_detail_card(msg: &Message, state: TaskState, th: &BoardTheme, kit: &Kit)
             card = card.child(
                 text(format!("Blocked: {}", blocked.reason))
                     .font(kit.ty.small)
-                    .color(th.destructive)
+                    .color(th.warning)
                     .wrap(),
             );
         }
@@ -2353,7 +2423,7 @@ fn settings_panel(s: &AppState, th: &BoardTheme, kit: &Kit) -> El {
                 .px(16.0)
                 .center_y()
                 .window_drag()
-                .child(header_pill(th, kit, false, "Settings")),
+                .child(header_pill(th, kit, None, "Settings")),
         )
         .child(el().w_full().h(1.0).fill(th.border));
 
@@ -2402,7 +2472,7 @@ fn settings_panel(s: &AppState, th: &BoardTheme, kit: &Kit) -> El {
                 col()
                     .gap(2.0)
                     .child(text(title.to_string()).font(kit.ty.body_medium).color(th.foreground))
-                    .child(text(subtitle.to_string()).font(kit.ty.small).color(th.muted_fg)),
+                    .child(text(subtitle.to_string()).font(kit.ty.small).color(th.muted_fg).wrap()),
             )
             .child(inner)
     };
@@ -2701,6 +2771,11 @@ fn settings_panel(s: &AppState, th: &BoardTheme, kit: &Kit) -> El {
 // MARK: - Modal Overlay
 
 fn modal_overlay(s: &AppState, th: &BoardTheme, kit: &Kit) -> El {
+    let new_task_desc = format!(
+        "Posts in {}, where anyone in the family or an agent can pick it up.",
+        s.conversation_label(&s.new_task_channel),
+    );
+    let can_submit = !s.edit_pending && !s.modal_input.text.trim().is_empty();
     let (title, desc, placeholder, action_label) = match &s.modal {
         ActiveModal::NewDirectMessage => (
             "New direct message",
@@ -2716,7 +2791,7 @@ fn modal_overlay(s: &AppState, th: &BoardTheme, kit: &Kit) -> El {
         ),
         ActiveModal::NewTask => (
             "New task",
-            "Add a task to the board for the family or an agent.",
+            new_task_desc.as_str(),
             "What needs to get done?",
             "Create task",
         ),
@@ -2830,7 +2905,7 @@ fn modal_overlay(s: &AppState, th: &BoardTheme, kit: &Kit) -> El {
                 people = people.child(
                     row().key(format!("dm-person-{id}")).w_full().h(40.0).min_h(40.0)
                         .center_y().gap(10.0).px(8.0).radius(8.0).hover(th.hover).cursor(Cursor::Pointer)
-                        .child(member_avatar(s, &person.name, person.avatar.as_deref(), th))
+                        .child(member_avatar(s, &person.name, person.avatar.as_deref(), 24.0, th))
                         .child(text(person.name.clone()).font(kit.ty.ui_medium).color(th.foreground).truncate())
                         .on_press(move |s: &mut AppState| s.open_dm(&id)),
                 );
@@ -2861,9 +2936,13 @@ fn modal_overlay(s: &AppState, th: &BoardTheme, kit: &Kit) -> El {
                 .px(14.0)
                 .center()
                 .radius(8.0)
-                .fill(th.primary)
-                .cursor(Cursor::Pointer)
-                .child(text(action_label).font(kit.ty.small_medium).color(th.primary_fg))
+                .fill(if can_submit { th.primary } else { th.muted })
+                .cursor(if can_submit { Cursor::Pointer } else { Cursor::Default })
+                .child(
+                    text(action_label)
+                        .font(kit.ty.small_medium)
+                        .color(if can_submit { th.primary_fg } else { th.muted_fg }),
+                )
                 .on_press(|s: &mut AppState| s.submit_modal()),
         );
     }
@@ -2960,9 +3039,9 @@ mod reaction_ui_tests {
         let elements = runtime.elements();
         let text: Vec<&str> = elements.iter().flat_map(|e| [e.text.as_deref(), e.label.as_deref()]).flatten().collect();
         assert!(text.contains(&"test-project"), "header/sidebar");
-        assert!(text.iter().filter(|s| **s == "#test-project").count() >= 2, "intro and thread");
-        assert!(text.contains(&"This is the very beginning of the #test-project channel."));
-        assert!(text.contains(&"Message #test-project"));
+        assert!(text.iter().filter(|s| **s == "test-project").count() >= 4, "header, sidebar, intro and thread");
+        assert!(text.contains(&"This is the very beginning of the test-project channel."));
+        assert!(text.contains(&"Message test-project"));
         assert!(!text.iter().any(|s| s.contains(ROUTE)));
         assert!(runtime.find(&format!("feed-content-{ROUTE}")).is_some(), "feed identity stays keyed by route");
 
@@ -2980,8 +3059,8 @@ mod reaction_ui_tests {
         let mut runtime = Runtime::new(state, task_view, (1180.0, 740.0), Env::new(false, 1.0));
         runtime.frame(0.0);
         let elements = runtime.elements();
-        assert!(elements.iter().any(|e| e.text.as_deref() == Some("No tasks in #test-project")));
-        assert!(elements.iter().any(|e| e.text.as_deref() == Some("#test-project")));
+        assert!(elements.iter().any(|e| e.text.as_deref() == Some("No tasks in test-project")));
+        assert!(elements.iter().any(|e| e.text.as_deref() == Some("test-project")));
         assert!(!elements.iter().filter_map(|e| e.text.as_ref()).any(|s| s.contains(ROUTE)));
     }
 

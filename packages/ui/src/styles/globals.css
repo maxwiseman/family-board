@@ -48,6 +48,10 @@
   --author-4: oklch(0.58 0.19 350);
   --author-5: oklch(0.56 0.12 220);
   --agent-lightness: 0.55;
+  /* Task states, used the same way on web, iOS, and desktop. */
+  --status-progress: #0063c7;
+  --status-blocked: #a65300;
+  --status-done: #1c7a3d;
 }
 
 .dark {
@@ -90,6 +94,9 @@
   --author-4: oklch(0.74 0.16 350);
   --author-5: oklch(0.76 0.11 220);
   --agent-lightness: 0.78;
+  --status-progress: #6cb2ff;
+  --status-blocked: #ffb454;
+  --status-done: #5fd38a;
 }
 
 @theme inline {
@@ -114,6 +121,9 @@
   --color-chart-2: var(--chart-2);
   --color-chart-1: var(--chart-1);
   --color-brand-ink: var(--brand-ink);
+  --color-status-progress: var(--status-progress);
+  --color-status-blocked: var(--status-blocked);
+  --color-status-done: var(--status-done);
   --color-brand-mention-fill: var(--brand-mention-fill);
   --color-ring: var(--ring);
   --color-input: var(--input);

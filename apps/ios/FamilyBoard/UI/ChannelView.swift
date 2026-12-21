@@ -38,6 +38,7 @@ struct ChannelView: View {
         .toolbar(.hidden, for: .tabBar)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) { LiveIndicator().padding(.horizontal, 6) }
+                .sharedBackgroundVisibility(.hidden)
         }
     }
 

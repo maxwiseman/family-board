@@ -232,7 +232,7 @@ export function Composer({
 						</TooltipTrigger>
 						<TooltipContent>Attach files (up to 4 MB each)</TooltipContent>
 					</Tooltip>
-					<InputGroupText className="text-xs opacity-0 transition-opacity group-focus-within/input-group:opacity-100">
+					<InputGroupText className="text-xs opacity-0 transition-opacity group-focus-within/input-group:opacity-100 max-sm:hidden pointer-coarse:hidden">
 						<Kbd>Shift</Kbd>
 						<Kbd>Enter</Kbd>
 						new line

@@ -17,7 +17,6 @@ import {
 	AvatarFallback,
 	AvatarImage,
 } from "@family-board/ui/components/avatar";
-import { Badge } from "@family-board/ui/components/badge";
 import { Button } from "@family-board/ui/components/button";
 import {
 	Dialog,
@@ -70,17 +69,20 @@ import {
 	channelLabel,
 	initials,
 	invalidateBoard,
+	isChannelFeed,
 	logoPadding,
 	type Message,
 	request,
 } from "./board-api";
 import { FittingText, wordPrefixes } from "./fitting-text";
+import { messagePlainText } from "./message-markdown";
 import {
 	actorLabel,
 	runTaskAction,
 	TASK_COLUMNS,
 	type TaskAction,
 	TaskBadge,
+	TaskStateIcon,
 } from "./tasks";
 
 type ColumnKey = (typeof TASK_COLUMNS)[number]["key"];
@@ -134,6 +136,7 @@ export function TasksView({
 	loading,
 	error,
 	channel,
+	channels,
 	channelLabels,
 	selected,
 	onOpenTask,
@@ -143,6 +146,7 @@ export function TasksView({
 	error?: string;
 	/** Only this channel's tasks, or every channel's when empty. */
 	channel: string;
+	channels: string[];
 	channelLabels: Record<string, string>;
 	selected: string | null;
 	onOpenTask: (id: string) => void;
@@ -151,6 +155,7 @@ export function TasksView({
 	const [moved, setMoved] = useState<Record<string, ColumnKey>>({});
 	const [dragging, setDragging] = useState<Message | null>(null);
 	const dndId = useId();
+	const [creating, setCreating] = useState(false);
 	const [dragWidth, setDragWidth] = useState<number>();
 	const [blocking, setBlocking] = useState<Message | null>(null);
 	const [reason, setReason] = useState("");
@@ -273,9 +278,24 @@ export function TasksView({
 												: "valid"
 								}
 							>
-								<header className="flex items-center gap-2 px-3 pt-3 pb-1 text-sm font-medium">
+								<header className="flex h-10 shrink-0 items-center gap-2 px-3 pt-1 text-sm font-medium">
+									<TaskStateIcon state={column.icon} />
 									{column.title}
-									<Badge variant="secondary">{column.tasks.length}</Badge>
+									<span className="text-muted-foreground font-normal tabular-nums">
+										{column.tasks.length}
+									</span>
+									{column.key === "todo" && (
+										<Button
+											variant="ghost"
+											size="icon-xs"
+											className="ml-auto"
+											aria-label="Add a task to To do"
+											title="New task"
+											onClick={() => setCreating(true)}
+										>
+											<Plus />
+										</Button>
+									)}
 								</header>
 								<div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-2 pt-1.5">
 									{loading ? (
@@ -319,6 +339,13 @@ export function TasksView({
 					</DragOverlay>
 				</DndContext>
 			)}
+			<NewTaskDialog
+				open={creating}
+				onOpenChange={setCreating}
+				channels={channels}
+				channelLabels={channelLabels}
+				defaultChannel={channel || "general"}
+			/>
 			<Dialog
 				open={!!blocking}
 				onOpenChange={(open) => !open && setBlocking(null)}
@@ -440,10 +467,10 @@ function Column({
 		<section
 			ref={setNodeRef}
 			aria-label={title}
-			// Share the width evenly, but never narrower than 16rem: past that the board scrolls.
+			// Share the width evenly, but never narrower than 14rem: past that the board scrolls.
 			className={cn(
 				// On phones each column is most of the screen and snaps into place as you swipe.
-				"bg-muted/50 flex min-h-0 min-w-[85%] flex-1 snap-start flex-col rounded-2xl ring-2 ring-transparent transition-colors ring-inset sm:min-w-64",
+				"bg-muted/50 flex min-h-0 min-w-[85%] flex-1 snap-start flex-col rounded-2xl ring-2 ring-transparent transition-colors ring-inset sm:min-w-56",
 				dropState === "valid" && "ring-sidebar-primary/30",
 				dropState === "valid" &&
 					isOver &&
@@ -498,7 +525,9 @@ function TaskCard({
 	if (!info) return null;
 	// Who it's with: whoever holds it now, else who it's for, else who made it.
 	const person = info.claim?.actor ?? info.for ?? info.by ?? info.owner;
-	const logo = person?.agent ? agentLogo(person.name) : null;
+	const logo = person?.agent
+		? agentLogo(person.name, person.displayName)
+		: null;
 	return (
 		<button
 			ref={ref}
@@ -513,7 +542,7 @@ function TaskCard({
 			)}
 		>
 			<p className="line-clamp-3 leading-snug font-medium">
-				{task.text || "Untitled task"}
+				{messagePlainText(task.text, task.mentions) || "Untitled task"}
 			</p>
 			{info.blocked && (
 				<p className="text-muted-foreground line-clamp-2 text-xs">
@@ -530,9 +559,7 @@ function TaskCard({
 				{info.state === "waiting" || info.state === "failed" ? (
 					<TaskBadge state={info.state} />
 				) : null}
-				<span className="flex shrink-0 items-center gap-0.5">
-					{channelName}
-				</span>
+				<span className="max-w-[55%] shrink-0 truncate">{channelName}</span>
 				{(task.replyCount ?? 0) > 0 && (
 					<span className="flex shrink-0 items-center gap-1">
 						<MessageSquare className="size-3" />
@@ -605,8 +632,7 @@ function NewTaskDialog({
 			});
 			invalidateBoard(
 				(path) =>
-					path.startsWith("/api/family/tasks") ||
-					path === `/api/family/threads?channel=${encodeURIComponent(channel)}`,
+					path.startsWith("/api/family/tasks") || isChannelFeed(path, channel),
 			);
 			setText("");
 			onOpenChange(false);

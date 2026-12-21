@@ -82,6 +82,8 @@ export function AppSidebar({
 	onNewDM,
 	activeChannel,
 	view,
+	settingsTab,
+	inlineReplies,
 	loading,
 	error,
 	disabled,
@@ -101,6 +103,8 @@ export function AppSidebar({
 	channelLabels: Record<string, string>;
 	activeChannel: string;
 	view: "board" | "tasks" | "settings";
+	settingsTab: SettingsTab;
+	inlineReplies: boolean;
 	live: LiveStatus;
 	openTasks: number;
 	onOpenTasks: () => void;
@@ -192,6 +196,7 @@ export function AppSidebar({
 										active={view === "board" && activeChannel === path}
 										disabled={disabled}
 										dragging={draggingChannel === path}
+										inlineReplies={inlineReplies}
 										onSelect={() => {
 											onSelectChannel(path);
 											close();
@@ -219,7 +224,11 @@ export function AppSidebar({
 							<DragOverlay dropAnimation={null}>
 								{draggingChannel ? (
 									<div className="bg-sidebar-accent text-sidebar-accent-foreground ring-sidebar-border flex h-8 items-center gap-2 rounded-md px-2 text-sm font-medium shadow-md ring-1">
-										<Hash className="size-4 shrink-0 opacity-70" />
+										{channelLabels[draggingChannel] ? (
+											<LockKeyhole className="size-4 shrink-0 opacity-70" />
+										) : (
+											<Hash className="size-4 shrink-0 opacity-70" />
+										)}
 										<span className="truncate">
 											{channelLabel(draggingChannel, channelLabels)}
 										</span>
@@ -254,7 +263,8 @@ export function AppSidebar({
 											close();
 										}}
 									>
-										<MemberAvatar person={dm} />
+										{/* Same footprint as the 16px icons above, so names line up. */}
+										<MemberAvatar person={dm} className="-mx-1" />
 										<span>{dm.name}</span>
 									</SidebarMenuButton>
 								</SidebarMenuItem>
@@ -293,7 +303,7 @@ export function AppSidebar({
 						<SidebarMenu>
 							<SidebarMenuItem>
 								<SidebarMenuButton
-									isActive={view === "settings"}
+									isActive={view === "settings" && settingsTab === "assistants"}
 									disabled={disabled}
 									onClick={() => {
 										onOpenSettings("assistants");
@@ -418,6 +428,7 @@ function DraggableChannelItem({
 	active,
 	disabled,
 	dragging,
+	inlineReplies,
 	onSelect,
 }: {
 	path: string;
@@ -425,6 +436,7 @@ function DraggableChannelItem({
 	active: boolean;
 	disabled: boolean;
 	dragging: boolean;
+	inlineReplies: boolean;
 	onSelect: () => void;
 }) {
 	const {
@@ -433,6 +445,10 @@ function DraggableChannelItem({
 		setNodeRef: setDragRef,
 	} = useDraggable({ id: path, disabled });
 	const { isOver, setNodeRef: setDropRef } = useDroppable({ id: path });
+	const prefetch = () =>
+		prefetchBoard(
+			`/api/family/threads?channel=${encodeURIComponent(path)}${inlineReplies ? "&replies=inline" : ""}`,
+		);
 
 	return (
 		<SidebarMenuItem
@@ -452,16 +468,8 @@ function DraggableChannelItem({
 				isActive={active}
 				disabled={disabled}
 				onClick={onSelect}
-				onPointerEnter={() =>
-					prefetchBoard(
-						`/api/family/threads?channel=${encodeURIComponent(path)}`,
-					)
-				}
-				onFocus={() =>
-					prefetchBoard(
-						`/api/family/threads?channel=${encodeURIComponent(path)}`,
-					)
-				}
+				onPointerEnter={prefetch}
+				onFocus={prefetch}
 				{...listeners}
 				{...attributes}
 			>

@@ -17,7 +17,12 @@ import dynamic from "next/dynamic";
 import { useState } from "react";
 import { toast } from "sonner";
 import { emojiFor, REACTION_OPTIONS } from "@/lib/reactions";
-import { invalidateBoard, type Message, request } from "./board-api";
+import {
+	invalidateBoard,
+	isChannelFeed,
+	type Message,
+	request,
+} from "./board-api";
 
 const EmojiPicker = dynamic(() => import("emoji-picker-react"), {
 	ssr: false,
@@ -42,8 +47,7 @@ export function useMessageReactions(message: Message) {
 			);
 			invalidateBoard(
 				(path) =>
-					path ===
-						`/api/family/threads?channel=${encodeURIComponent(message.channel)}` ||
+					isChannelFeed(path, message.channel) ||
 					path.startsWith("/api/family/threads/"),
 			);
 		} finally {

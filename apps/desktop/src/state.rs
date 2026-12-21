@@ -87,6 +87,7 @@ pub enum BgEvent {
     Sent {
         channel: String,
         channel_draft: Option<String>,
+        thread_draft: Option<String>,
         thread_id: Option<String>,
         result: Result<(), String>,
     },
@@ -176,6 +177,8 @@ pub struct AppState {
     pub thread_composer: TextEdit,
     pub sending: bool,
     pub send_error: Option<String>,
+    /// A failed thread reply, and the thread it was for.
+    pub thread_error: Option<(String, String)>,
 
     // Modals
     pub modal: ActiveModal,
@@ -268,6 +271,7 @@ impl AppState {
             thread_composer: TextEdit::new(""),
             sending: false,
             send_error: None,
+            thread_error: None,
             modal: ActiveModal::None,
             modal_input: TextEdit::new(""),
             dm_pending: false,
@@ -595,9 +599,14 @@ impl AppState {
         self.channels.iter().any(|c| c.path == path && c.direct_member_id.is_some())
     }
 
+    pub fn is_private(&self, path: &str) -> bool {
+        path.starts_with("private/")
+    }
+
     pub fn conversation_label(&self, path: &str) -> String {
         let name = self.channel_name(path);
-        if self.is_dm(path) { name.to_owned() } else { format!("#{name}") }
+        // Private channels have ordinary names, not #slugs.
+        if self.is_dm(path) || self.is_private(path) { name.to_owned() } else { format!("#{name}") }
     }
 
     pub fn dm_recipients(&self) -> Vec<&Person> {
@@ -845,7 +854,7 @@ impl AppState {
                 deleted: false,
                 reactions: vec![],
                 task: None,
-                created_at: "2026-12-11T12:45:00Z".into(),
+                created_at: crate::models::now_iso(),
                 edited_at: None,
                 revision: Some(0),
                 can_edit: true,
@@ -884,6 +893,7 @@ impl AppState {
                     channel,
                     thread_id,
                     channel_draft: Some(draft),
+                    thread_draft: None,
                     result: res,
                 },
             );
@@ -927,7 +937,7 @@ impl AppState {
                 deleted: false,
                 reactions: vec![],
                 task: None,
-                created_at: "2026-12-11T12:46:00Z".into(),
+                created_at: crate::models::now_iso(),
                 edited_at: None,
                 revision: Some(0),
                 can_edit: true,
@@ -949,7 +959,8 @@ impl AppState {
         }
         let settled = settle_mentions(&raw, self.people_in(&channel));
         self.sending = true;
-        self.send_error = None;
+        self.thread_error = None;
+        let draft = self.thread_composer.text.clone();
         self.thread_composer = TextEdit::new("");
         let client = self.client.clone();
         let tx = self.tx.clone();
@@ -963,6 +974,7 @@ impl AppState {
                     channel,
                     thread_id: Some(tid),
                     channel_draft: None,
+                    thread_draft: Some(draft),
                     result: res,
                 },
             );
@@ -1164,7 +1176,7 @@ impl AppState {
                             result: None,
                             reason: None,
                         }),
-                        created_at: "2026-12-11T12:47:00Z".into(),
+                        created_at: crate::models::now_iso(),
                         edited_at: None,
                         revision: Some(0),
                         can_edit: true,
@@ -1207,7 +1219,7 @@ impl AppState {
                         if message.id == id {
                             message.text.clone_from(&value);
                             message.revision = Some(revision + 1);
-                            message.edited_at = Some("2026-12-11T12:45:00Z".into());
+                            message.edited_at = Some(crate::models::now_iso());
                         }
                     };
                     if let Some(feed) = self.feeds.get_mut(&channel) {
@@ -1604,6 +1616,7 @@ impl AppState {
                     channel,
                     thread_id,
                     channel_draft,
+                    thread_draft,
                     result,
                 } => {
                     self.sending = false;
@@ -1622,7 +1635,18 @@ impl AppState {
                                 self.fetch_thread(&tid);
                             }
                         }
-                        Err(err) => self.send_error = Some(err),
+                        Err(err) => match (thread_id, thread_draft) {
+                            (Some(tid), Some(draft)) => {
+                                // Give the reply back rather than losing what was typed.
+                                if self.composing_thread.as_deref() != Some(tid.as_str()) {
+                                    self.thread_drafts.entry(tid.clone()).or_insert(draft);
+                                } else if self.thread_composer.text.is_empty() {
+                                    self.thread_composer = TextEdit::new(draft);
+                                }
+                                self.thread_error = Some((tid, err));
+                            }
+                            _ => self.send_error = Some(err),
+                        },
                     }
                 }
                 BgEvent::MessageEdited { id, channel, root, result } => {

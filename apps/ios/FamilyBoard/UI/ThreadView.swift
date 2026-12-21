@@ -23,12 +23,15 @@ struct ThreadView: View {
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar(.hidden, for: .tabBar)
                 .toolbar {
-                    ToolbarItemGroup(placement: .topBarTrailing) {
-                        if let root = detail.value?.message, root.task == nil {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        LiveIndicator().padding(.horizontal, 4)
+                    }
+                    .sharedBackgroundVisibility(.hidden)
+                    if let root = detail.value?.message, root.task == nil {
+                        ToolbarItem(placement: .topBarTrailing) {
                             Button("Make Task", systemImage: "checklist") { makeTask(root) }
                                 .disabled(actionBusy)
                         }
-                        LiveIndicator().padding(.horizontal, 4)
                     }
                 }
         }
@@ -38,7 +41,7 @@ struct ThreadView: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 if let thread = detail.value {
-                    MessageRow(message: thread.message, threadID: threadID)
+                    MessageRow(message: thread.message, threadID: threadID, showsTaskBadge: false)
 
                     if let task = thread.message.task {
                         TaskDetailCard(
@@ -173,19 +176,19 @@ struct TaskDetailCard: View {
             if let claim = task.claim, let actor = claim.actor {
                 Label("\(actorLabel(actor)) is working on this", systemImage: "bolt.fill")
                     .font(.footnote)
-                    .foregroundStyle(.blue)
+                    .foregroundStyle(TaskState.claimed.color)
             }
 
             if let blocked = task.blocked {
                 Label(blocked.reason, systemImage: "hand.raised.fill")
                     .font(.footnote)
-                    .foregroundStyle(.red)
+                    .foregroundStyle(TaskState.blocked.color)
             }
 
             if let result = task.result, !result.isEmpty {
                 Label(result, systemImage: "checkmark.circle.fill")
                     .font(.footnote)
-                    .foregroundStyle(.green)
+                    .foregroundStyle(TaskState.completed.color)
             }
 
             if let reason = task.reason, !reason.isEmpty, task.blocked == nil {

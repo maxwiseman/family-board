@@ -7,6 +7,7 @@ import {
 	AlertTitle,
 } from "@family-board/ui/components/alert";
 import { Button } from "@family-board/ui/components/button";
+import { Checkbox } from "@family-board/ui/components/checkbox";
 import {
 	Dialog,
 	DialogContent,
@@ -24,8 +25,11 @@ import {
 } from "@family-board/ui/components/empty";
 import {
 	Field,
+	FieldDescription,
 	FieldError,
 	FieldLabel,
+	FieldLegend,
+	FieldSet,
 } from "@family-board/ui/components/field";
 import {
 	InputGroup,
@@ -116,6 +120,7 @@ export default function Dashboard({
 		} catch {}
 	}
 	const [search, setSearch] = useState("");
+	const [searchOpen, setSearchOpen] = useState(false);
 	const [revision, setRevision] = useState(0);
 	const [pending, setPending] = useState(false);
 	const [postError, setPostError] = useState<{
@@ -199,7 +204,8 @@ export default function Dashboard({
 	const dm = channelInfo?.directMemberId ? channelInfo : undefined;
 	function conversationLabel(path: string) {
 		const name = channelLabel(path, channelLabels);
-		return dmPeers.has(path) ? name : `#${name}`;
+		// Private channels have ordinary names, not #slugs.
+		return dmPeers.has(path) || path.startsWith("private/") ? name : `#${name}`;
 	}
 	const previouslyVisible = useRef(new Set<string>());
 	useEffect(() => {
@@ -284,6 +290,7 @@ export default function Dashboard({
 		setView("board");
 		setSelected(null);
 		setSearch("");
+		setSearchOpen(false);
 		setPostError(undefined);
 	}
 
@@ -341,6 +348,8 @@ export default function Dashboard({
 				onNewDM={() => setDmDialogOpen(true)}
 				activeChannel={channel}
 				view={view}
+				settingsTab={settingsTab}
+				inlineReplies={inlineReplies}
 				loading={channelQuery.loading}
 				error={channelQuery.error}
 				disabled={pending}
@@ -423,28 +432,25 @@ export default function Dashboard({
 											<Users />
 										</Button>
 									)}
-									<InputGroup className="hidden w-52 sm:flex">
-										<InputGroupAddon>
-											<Search />
-										</InputGroupAddon>
-										<InputGroupInput
-											value={search}
-											onChange={(event) => setSearch(event.target.value)}
-											placeholder="Search"
-											aria-label={`Search ${conversationLabel(channel)}`}
-										/>
-										{search && (
-											<InputGroupAddon align="inline-end">
-												<InputGroupButton
-													size="icon-xs"
-													onClick={() => setSearch("")}
-													aria-label="Clear search"
-												>
-													<X />
-												</InputGroupButton>
-											</InputGroupAddon>
-										)}
-									</InputGroup>
+									<SearchField
+										className="hidden w-52 sm:flex"
+										label={`Search ${conversationLabel(channel)}`}
+										value={search}
+										onChange={setSearch}
+									/>
+									<Button
+										variant="ghost"
+										size="icon-sm"
+										className="sm:hidden"
+										aria-label={searchOpen ? "Close search" : "Search"}
+										aria-expanded={searchOpen}
+										onClick={() => {
+											setSearchOpen(!searchOpen);
+											setSearch("");
+										}}
+									>
+										{searchOpen ? <X /> : <Search />}
+									</Button>
 									<Button
 										variant="ghost"
 										size="icon-sm"
@@ -458,6 +464,17 @@ export default function Dashboard({
 							</>
 						)}
 					</header>
+					{/* There's no room beside the title on phones, so search opens below it. */}
+					{view === "board" && searchOpen && (
+						<div className="shrink-0 px-3 pb-2 sm:hidden">
+							<SearchField
+								autoFocus
+								label={`Search ${conversationLabel(channel)}`}
+								value={search}
+								onChange={setSearch}
+							/>
+						</div>
+					)}
 					{view === "settings" ? (
 						<SettingsView
 							tab={settingsTab}
@@ -480,6 +497,7 @@ export default function Dashboard({
 							loading={tasksQuery.loading}
 							error={tasksQuery.error}
 							channel={taskChannel}
+							channels={channelPaths}
 							channelLabels={taskLabels}
 							selected={selected}
 							onOpenTask={openThread}
@@ -489,6 +507,7 @@ export default function Dashboard({
 							<ChannelFeed
 								key={channel}
 								channel={channelName}
+								isPrivate={channel.startsWith("private/")}
 								dm={dm}
 								messages={messages}
 								searching={!!search.trim()}
@@ -666,6 +685,46 @@ export default function Dashboard({
 	);
 }
 
+function SearchField({
+	label,
+	value,
+	onChange,
+	className,
+	autoFocus,
+}: {
+	label: string;
+	value: string;
+	onChange: (value: string) => void;
+	className?: string;
+	autoFocus?: boolean;
+}) {
+	return (
+		<InputGroup className={className}>
+			<InputGroupAddon>
+				<Search />
+			</InputGroupAddon>
+			<InputGroupInput
+				autoFocus={autoFocus}
+				value={value}
+				onChange={(event) => onChange(event.target.value)}
+				placeholder="Search"
+				aria-label={label}
+			/>
+			{value && (
+				<InputGroupAddon align="inline-end">
+					<InputGroupButton
+						size="icon-xs"
+						onClick={() => onChange("")}
+						aria-label="Clear search"
+					>
+						<X />
+					</InputGroupButton>
+				</InputGroupAddon>
+			)}
+		</InputGroup>
+	);
+}
+
 /** A floating rounded surface; full-bleed on mobile. */
 function Panel({ className, ...props }: React.ComponentProps<"section">) {
 	return (
@@ -681,6 +740,7 @@ function Panel({ className, ...props }: React.ComponentProps<"section">) {
 
 function ChannelFeed({
 	channel,
+	isPrivate,
 	dm,
 	messages,
 	searching,
@@ -691,6 +751,7 @@ function ChannelFeed({
 	onOpenThread,
 }: {
 	channel: string;
+	isPrivate: boolean;
 	dm?: Channel;
 	messages: Message[];
 	searching: boolean;
@@ -747,13 +808,17 @@ function ChannelFeed({
 							<MessageScrollerItem className="mt-auto px-3 pt-10 pb-4">
 								<div className="flex flex-col gap-1">
 									<h2 className="flex items-center gap-1 text-2xl font-bold tracking-tight">
-										<Hash className="text-muted-foreground size-6" />
+										{isPrivate ? (
+											<LockKeyhole className="text-muted-foreground size-5" />
+										) : (
+											<Hash className="text-muted-foreground size-6" />
+										)}
 										{channel}
 									</h2>
 									<p className="text-muted-foreground">
 										This is the very beginning of the{" "}
 										<span className="text-foreground font-medium">
-											#{channel}
+											{isPrivate ? channel : `#${channel}`}
 										</span>{" "}
 										channel.
 									</p>
@@ -772,6 +837,9 @@ function ChannelFeed({
 								!newDay &&
 								previous?.author === message.author &&
 								!previous.replyCount &&
+								// A task's status sits beside the name, so it always gets a full row.
+								!previous.task &&
+								!message.task &&
 								Date.parse(message.createdAt) - Date.parse(previous.createdAt) <
 									GROUP_WINDOW_MS;
 							return (
@@ -795,7 +863,7 @@ function ChannelFeed({
 											message.deleted ? undefined : () => onOpenThread(message)
 										}
 										onMakeTask={
-											message.task || message.replyTo
+											message.deleted || message.task || message.replyTo
 												? undefined
 												: () => void makeTask(message)
 										}
@@ -932,43 +1000,48 @@ function ChannelMemberPicker({
 }) {
 	const people = useBoardQuery<{ people: Person[] }>("/api/family/people", 0);
 	return (
-		<fieldset className="max-h-52 space-y-2 overflow-y-auto rounded border p-3">
-			<legend className="px-1 text-sm font-semibold">
+		<FieldSet className="gap-2">
+			<FieldLegend variant="label" className="mb-1.5">
 				Other family members (optional)
-			</legend>
-			<p className="text-muted-foreground text-xs">
+			</FieldLegend>
+			<FieldDescription>
 				You’re included automatically. Anyone you add brings their connected
 				assistants.
-			</p>
-			{people.error && <p role="alert">{people.error}</p>}
-			{people.loading && <p>Loading members…</p>}
-			{people.data?.people
-				.filter(
-					(person) => !person.agent && person.id !== `family:member:${ownerId}`,
-				)
-				.map((person) => {
-					const id = person.id.replace(/^family:member:/, "");
-					return (
-						<label
-							key={id}
-							className="flex cursor-pointer items-center gap-2 text-sm"
-						>
-							<input
-								type="checkbox"
-								checked={ids.includes(id)}
-								onChange={(event) =>
-									onChange(
-										event.currentTarget.checked
-											? [...ids, id]
-											: ids.filter((value) => value !== id),
-									)
-								}
-							/>
-							{person.name}
-						</label>
-					);
-				})}
-		</fieldset>
+			</FieldDescription>
+			{people.error && <FieldError>{people.error}</FieldError>}
+			<div className="-mx-2 flex max-h-52 flex-col overflow-y-auto">
+				{people.loading && <Skeleton className="mx-2 h-9 rounded-xl" />}
+				{people.data?.people
+					.filter(
+						(person) =>
+							!person.agent && person.id !== `family:member:${ownerId}`,
+					)
+					.map((person) => {
+						const id = person.id.replace(/^family:member:/, "");
+						return (
+							<label
+								key={id}
+								htmlFor={`channel-member-${id}`}
+								className="hover:bg-muted flex cursor-pointer items-center gap-2.5 rounded-xl px-2 py-1.5 text-sm"
+							>
+								<MemberAvatar person={person} />
+								<span className="min-w-0 flex-1 truncate">{person.name}</span>
+								<Checkbox
+									id={`channel-member-${id}`}
+									checked={ids.includes(id)}
+									onCheckedChange={(checked) =>
+										onChange(
+											checked
+												? [...ids, id]
+												: ids.filter((value) => value !== id),
+										)
+									}
+								/>
+							</label>
+						);
+					})}
+			</div>
+		</FieldSet>
 	);
 }
 
@@ -1054,7 +1127,7 @@ function NewChannelDialog({
 							<InputGroupInput
 								id="new-channel-name"
 								autoFocus
-								placeholder="weekend-plans"
+								placeholder={restricted ? "Birthday surprise" : "weekend-plans"}
 								value={name}
 								maxLength={restricted ? 56 : 80}
 								onChange={(event) => {
@@ -1065,15 +1138,18 @@ function NewChannelDialog({
 						</InputGroup>
 						{error && <FieldError>{error}</FieldError>}
 					</Field>
-					<label className="flex items-center gap-2 text-sm">
-						<input
-							type="checkbox"
+					<label
+						htmlFor="new-channel-private"
+						className="flex cursor-pointer items-center gap-2 text-sm"
+					>
+						<Checkbox
+							id="new-channel-private"
 							checked={restricted}
-							onChange={(event) => {
-								setRestricted(event.target.checked);
+							onCheckedChange={(checked) => {
+								setRestricted(checked);
 								setError(undefined);
 							}}
-						/>{" "}
+						/>
 						Private channel
 					</label>
 					{restricted && (
@@ -1163,7 +1239,8 @@ function EditChannelAccess({
 							access for their assistants.
 						</DialogDescription>
 					</DialogHeader>
-					{error && <p role="alert">{error}</p>}
+					{error && <FieldError>{error}</FieldError>}
+					{!ids && !error && <Skeleton className="h-24 rounded-xl" />}
 					{ids && (
 						<ChannelMemberPicker
 							ids={ids}

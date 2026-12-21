@@ -29,6 +29,7 @@ pub struct BoardTheme {
     pub success: Color,
     pub success_bg: Color,
     pub warning: Color,
+    pub warning_bg: Color,
     pub scrim: Color,
 }
 
@@ -58,7 +59,8 @@ impl BoardTheme {
                 destructive_bg: oklcha(0.704, 0.191, 22.216, 0.16),
                 success: oklch(0.76, 0.14, 155.0),
                 success_bg: oklcha(0.76, 0.14, 155.0, 0.16),
-                warning: oklch(0.78, 0.15, 75.0),
+                warning: hex("#ffb454").expect("valid warning"),
+                warning_bg: hex("#ffb454").expect("valid warning").alpha(0.14),
                 scrim: oklcha(0.0, 0.0, 0.0, 0.58),
             }
         } else {
@@ -85,7 +87,8 @@ impl BoardTheme {
                 destructive_bg: oklcha(0.577, 0.245, 27.325, 0.12),
                 success: oklch(0.52, 0.15, 155.0),
                 success_bg: oklcha(0.52, 0.15, 155.0, 0.12),
-                warning: oklch(0.65, 0.16, 75.0),
+                warning: hex("#a65300").expect("valid warning"),
+                warning_bg: hex("#a65300").expect("valid warning").alpha(0.12),
                 scrim: oklcha(0.0, 0.0, 0.0, 0.35),
             }
         }
@@ -146,6 +149,24 @@ pub static HASH: Icon = Icon {
     name: "tabler-hash",
     view: 24.0,
     body: r#"<path d="M5 9l14 0" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/><path d="M5 15l14 0" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/><path d="M11 4l-4 16" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/><path d="M17 4l-4 16" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
+};
+
+pub static LOCK: Icon = Icon {
+    name: "tabler-lock",
+    view: 24.0,
+    body: r#"<path d="M5 13a2 2 0 0 1 2 -2h10a2 2 0 0 1 2 2v6a2 2 0 0 1 -2 2h-10a2 2 0 0 1 -2 -2v-6z" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/><path d="M8 11v-4a4 4 0 1 1 8 0v4" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
+};
+
+pub static CIRCLE_DASHED: Icon = Icon {
+    name: "tabler-circle-dashed",
+    view: 24.0,
+    body: r#"<path d="M8.56 3.69a9 9 0 0 0 -2.92 1.95M3.69 8.56a9 9 0 0 0 -.69 3.44M3.69 15.44a9 9 0 0 0 1.95 2.92M8.56 20.31a9 9 0 0 0 3.44 .69M15.44 20.31a9 9 0 0 0 2.92 -1.95M20.31 15.44a9 9 0 0 0 .69 -3.44M20.31 8.56a9 9 0 0 0 -1.95 -2.92M15.44 3.69a9 9 0 0 0 -3.44 -.69" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
+};
+
+pub static CIRCLE_DOT: Icon = Icon {
+    name: "tabler-circle-dot",
+    view: 24.0,
+    body: r#"<circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="2" fill="none"/><circle cx="12" cy="12" r="2.5" fill="currentColor"/>"#,
 };
 
 pub static LIST_TODO: Icon = Icon {

@@ -44,8 +44,20 @@ struct ChannelsScreen: View {
                             ChannelRow(channel: channel)
                         }
                     }
-                    Button("New Direct Message", systemImage: "square.and.pencil") {
+                    Button {
                         choosingRecipient = true
+                    } label: {
+                        // Laid out like the rows above, so its icon and text share their columns.
+                        HStack(spacing: 12) {
+                            Image(systemName: "square.and.pencil")
+                                .font(.body.weight(.semibold))
+                                .frame(width: 36, height: 36)
+                                .background(Brand.primary.opacity(0.12), in: .circle)
+                                .accessibilityHidden(true)
+                            Text("New Direct Message")
+                        }
+                        .foregroundStyle(Brand.primary)
+                        .padding(.vertical, 2)
                     }
                 }
             }
@@ -63,6 +75,8 @@ struct ChannelsScreen: View {
                 ToolbarItem(placement: .topBarLeading) {
                     LiveIndicator().padding(.horizontal, 6)
                 }
+                // A status light, not a button, so no glass behind it.
+                .sharedBackgroundVisibility(.hidden)
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("New Channel", systemImage: "plus") { askingForChannel = true }
                 }
@@ -123,30 +137,6 @@ private struct ChannelRow: View {
         .padding(.vertical, 2)
         // Warm the cache so opening the channel is instant.
         .task { if store.feed(channel.path).value == nil { await store.loadFeed(channel.path) } }
-    }
-}
-
-private struct MemberAvatar: View {
-    let name: String
-    let avatar: String?
-
-    var body: some View {
-        AvatarFrame(size: 36, uncropped: false, outlined: true) {
-            if let avatar {
-                RemoteImage(path: avatar) { fallback }
-            } else {
-                fallback
-            }
-        }
-        .accessibilityHidden(true)
-    }
-
-    private var fallback: some View {
-        Text(initials(name))
-            .font(.footnote.weight(.semibold))
-            .foregroundStyle(.secondary)
-            .frame(width: 36, height: 36)
-            .background(.fill.secondary)
     }
 }
 
