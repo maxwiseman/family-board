@@ -106,12 +106,8 @@ pub enum BgEvent {
         thread_id: Option<String>,
         result: Result<(), String>,
     },
-    LiveStatus(LiveStatus),
-    LiveTouch {
-        channel: Option<String>,
-        root: Option<String>,
-        channels_changed: bool,
-    },
+    LiveStatus(u64, LiveStatus),
+    Invalidate(u64),
     AvatarLoaded {
         url: String,
         pixels: Option<Pixels>,
@@ -194,7 +190,10 @@ pub struct AppState {
     pub tx: Sender<BgEvent>,
     pub rx: Receiver<BgEvent>,
     pub waker: Arc<Mutex<Option<Box<dyn Fn() + Send + Sync>>>>,
-    pub live_generation: Arc<Mutex<u64>>,
+    live_generation: u64,
+    live_cancel: Option<tokio::sync::oneshot::Sender<()>>,
+    focused: bool,
+    last_activity: std::time::Instant,
     pub next_mock_id: u32,
 }
 
@@ -283,7 +282,10 @@ impl AppState {
             tx,
             rx,
             waker: Arc::new(Mutex::new(None)),
-            live_generation: Arc::new(Mutex::new(0)),
+            live_generation: 0,
+            live_cancel: None,
+            focused: true,
+            last_activity: std::time::Instant::now(),
             next_mock_id: 100,
         };
         if mock {
@@ -396,9 +398,7 @@ impl AppState {
     }
 
     pub fn sign_out(&mut self) {
-        if let Ok(mut generation) = self.live_generation.lock() {
-            *generation += 1;
-        }
+        self.stop_live();
         if !self.mock {
             let client = self.client.clone();
             thread::spawn(move || client.sign_out());
@@ -523,75 +523,63 @@ impl AppState {
         });
     }
 
-    pub fn start_live_stream(&mut self) {
-        if self.mock {
-            return;
+    fn stop_live(&mut self) {
+        self.live_generation += 1;
+        self.live_cancel.take(); // dropping the sender cancels the reader and its retry timer
+        self.live_status = LiveStatus::Offline;
+    }
+
+    pub fn window_focus(&mut self, focused: bool) {
+        self.focused = focused;
+        if focused {
+            self.activity();
+        } else {
+            self.stop_live();
         }
-        let my_gen = {
-            let Ok(mut g) = self.live_generation.lock() else {
-                return;
-            };
-            *g += 1;
-            *g
-        };
+    }
+
+    pub fn activity(&mut self) {
+        self.last_activity = std::time::Instant::now();
+        self.start_live_stream();
+    }
+
+    pub fn check_idle(&mut self, tx: &mut rune::Tx) {
+        if self.live_cancel.is_none() { return; }
+        let remaining = Duration::from_secs(15 * 60).saturating_sub(self.last_activity.elapsed());
+        if remaining.is_zero() {
+            self.stop_live();
+        } else {
+            tx.wake_after(remaining);
+        }
+    }
+
+    fn start_live_stream(&mut self) {
+        if self.mock || !self.focused || self.live_cancel.is_some()
+            || !matches!(self.auth, AuthPhase::SignedIn(_)) { return; }
+        let (cancel, cancelled) = tokio::sync::oneshot::channel();
+        self.live_cancel = Some(cancel);
+        let generation = self.live_generation;
         let client = self.client.clone();
         let tx = self.tx.clone();
         let waker = self.waker.clone();
-        let gen_ref = self.live_generation.clone();
         thread::spawn(move || {
-            let mut last_id: Option<String> = None;
-            let mut delay = 1u64;
-            loop {
-                if gen_ref.lock().map(|g| *g != my_gen).unwrap_or(true) {
-                    return;
-                }
-                Self::emit_from_bg(&tx, &waker, BgEvent::LiveStatus(LiveStatus::Connecting));
-                let res = client.stream_events(
-                    &mut last_id,
-                    || {
+            let emit = |event| Self::emit_from_bg(&tx, &waker, event);
+            let follow = async {
+                let mut cursor = None;
+                let mut delay = 1;
+                loop {
+                    emit(BgEvent::LiveStatus(generation, LiveStatus::Connecting));
+                    let _ = client.stream_events(&mut cursor, || {
                         delay = 1;
-                        Self::emit_from_bg(&tx, &waker, BgEvent::LiveStatus(LiveStatus::Live));
-                    },
-                    |ev| {
-                        let channel = ev
-                            .message
-                            .as_ref()
-                            .and_then(|m| m.channel.clone())
-                            .or_else(|| ev.payload.as_ref().and_then(|p| p.channel.clone()));
-                        let id = ev
-                            .message
-                            .as_ref()
-                            .and_then(|m| m.id.clone())
-                            .or_else(|| ev.payload.as_ref().and_then(|p| p.id.clone()));
-                        let root = ev
-                            .message
-                            .as_ref()
-                            .and_then(|m| m.re.clone())
-                            .or_else(|| ev.payload.as_ref().and_then(|p| p.re.clone()))
-                            .or(id);
-                        let channels_changed = ev.kind == "channel.created"
-                            || (ev.kind == "message.posted"
-                                && ev.message.as_ref().and_then(|m| m.re.as_ref()).is_none());
-                        Self::emit_from_bg(
-                            &tx,
-                            &waker,
-                            BgEvent::LiveTouch {
-                                channel,
-                                root,
-                                channels_changed,
-                            },
-                        );
-                    },
-                );
-                if gen_ref.lock().map(|g| *g != my_gen).unwrap_or(true) {
-                    return;
+                        emit(BgEvent::LiveStatus(generation, LiveStatus::Live));
+                    }, || emit(BgEvent::Invalidate(generation))).await;
+                    emit(BgEvent::LiveStatus(generation, LiveStatus::Offline));
+                    tokio::time::sleep(Duration::from_secs(delay)).await;
+                    delay = (delay * 2).min(30);
                 }
-                if res.is_err() {
-                    Self::emit_from_bg(&tx, &waker, BgEvent::LiveStatus(LiveStatus::Offline));
-                }
-                thread::sleep(Duration::from_secs(delay));
-                delay = (delay * 2).min(30);
-            }
+            };
+            let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+            runtime.block_on(futures_lite::future::or(async { let _ = cancelled.await; }, follow));
         });
     }
 
@@ -656,7 +644,6 @@ impl AppState {
         self.channels.push(channel);
         self.close_modal();
         self.select_channel(path);
-        self.start_live_stream();
     }
 
     pub fn select_channel(&mut self, channel: String) {
@@ -1559,6 +1546,13 @@ impl AppState {
                     for url in list.iter().filter_map(|channel| channel.avatar.as_deref()) {
                         self.ensure_avatar(url);
                     }
+                    let allowed = |path: &str| !path.starts_with("private/") || list.iter().any(|c| c.path == path);
+                    self.feeds.retain(|path, _| allowed(path));
+                    self.threads.retain(|_, t| allowed(&t.message.channel));
+                    if !allowed(&self.active_channel) {
+                        self.selected_thread = None;
+                        self.select_channel("general".into());
+                    }
                     self.channels = list;
                     self.apply_channel_order();
                     self.status_error = None;
@@ -1719,30 +1713,11 @@ impl AppState {
                     }
                     Err(err) => self.status_error = Some(err),
                 },
-                BgEvent::LiveStatus(status) => {
-                    self.live_status = status;
+                BgEvent::LiveStatus(generation, status) => {
+                    if generation == self.live_generation { self.live_status = status; }
                 }
-                BgEvent::LiveTouch {
-                    channel,
-                    root,
-                    channels_changed,
-                } => {
-                    if let Some(ch) = channel {
-                        if self.feeds.contains_key(&ch) || ch == self.active_channel {
-                            self.fetch_feed(&ch);
-                        }
-                    }
-                    if let Some(r) = root {
-                        if self.selected_thread.as_deref() == Some(r.as_str())
-                            || self.threads.contains_key(&r)
-                        {
-                            self.fetch_thread(&r);
-                        }
-                    }
-                    self.fetch_tasks();
-                    if channels_changed {
-                        self.fetch_channels();
-                    }
+                BgEvent::Invalidate(generation) => {
+                    if generation == self.live_generation { self.refresh_all(); }
                 }
                 BgEvent::AvatarLoaded { url, pixels } => {
                     if let Some(p) = pixels {

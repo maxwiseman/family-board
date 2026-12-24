@@ -209,7 +209,7 @@ nonisolated struct LiveBoardService: BoardService {
     }
 
     func eventLines(lastEventID: String?) async throws -> AsyncThrowingStream<String, any Error> {
-        var request = try request("/api/family/events")
+        var request = try request("/api/family/events?push=2")
         request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
         request.timeoutInterval = 600
         if let lastEventID { request.setValue(lastEventID, forHTTPHeaderField: "Last-Event-ID") }
@@ -226,7 +226,7 @@ nonisolated struct LiveBoardService: BoardService {
                     continuation.finish(throwing: error)
                 }
             }
-            continuation.onTermination = { _ in task.cancel() }
+            continuation.onTermination = { _ in task.cancel(); bytes.task.cancel() }
         }
     }
 }

@@ -40,6 +40,7 @@ import {
 	registerPrivateAttachment,
 	requireAttachmentsInChannel,
 } from "./private-channels";
+import { notifyEvent } from "./push-publish";
 import { reactionFromKey, reactionKey } from "./reaction-encoding";
 import type { Reaction } from "./reactions";
 
@@ -54,6 +55,10 @@ export const boardServer = board({
 	basePath: "/api/board",
 	url: base,
 	watch: {
+		live_updates: {
+			tail: "--all",
+			run: async ({ event }) => notifyEvent(event),
+		},
 		mcp_events: {
 			tail: "--all",
 			run: async ({ event }) => enqueueBoardEvent(event),
@@ -867,6 +872,12 @@ export const familyBoard = (
 						: {};
 			await call(caller, `${path}/${action}`, body);
 			return { ok: true };
+		},
+		// One bounded read for pre-push clients, only on initial open or a wake.
+		async eventPage(after?: string) {
+			const query = new URLSearchParams({ wait: "0", all: "true" });
+			if (after) query.set("after", after);
+			return call<EventsPage>(caller, "/events?" + query);
 		},
 		/** The board's live event stream (SSE) for everything this member can read. */
 		async events(lastEventId?: string | null) {

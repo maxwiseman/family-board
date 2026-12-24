@@ -1,5 +1,7 @@
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader, Read};
+use std::io::Read;
+#[cfg(test)]
+use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -87,21 +89,6 @@ struct PeopleEnvelope {
 #[derive(Deserialize)]
 struct CreatedEnvelope {
     id: String,
-}
-
-#[derive(Deserialize)]
-pub struct SseEvent {
-    #[serde(rename = "type")]
-    pub kind: String,
-    pub payload: Option<SseRef>,
-    pub message: Option<SseRef>,
-}
-
-#[derive(Deserialize)]
-pub struct SseRef {
-    pub id: Option<String>,
-    pub channel: Option<String>,
-    pub re: Option<String>,
 }
 
 impl BoardClient {
@@ -382,43 +369,44 @@ impl BoardClient {
         Ok(buf)
     }
 
-    /// Streams SSE lines from `/api/family/events`, calling `on_event` for each parsed event.
-    pub fn stream_events<F>(
+    // Dropping this future closes even a silent response. Only advance the
+    // cursor at a frame boundary, never halfway through a truncated event.
+    pub async fn stream_events(
         &self,
-        last_event_id: &mut Option<String>,
-        mut on_connected: impl FnMut(),
-        mut on_event: F,
-    ) -> Result<(), String>
-    where
-        F: FnMut(SseEvent),
-    {
-        let agent = ureq::AgentBuilder::new()
-            .timeout_connect(Duration::from_secs(10))
-            .timeout_read(Duration::from_secs(600))
-            .build();
-        let mut req = agent
-            .get(&self.url("/api/family/events"))
-            .set("Accept", "text/event-stream");
+        cursor: &mut Option<String>,
+        mut connected: impl FnMut(),
+        mut invalidate: impl FnMut(),
+    ) -> Result<(), reqwest::Error> {
+        let client = reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(10))
+            .read_timeout(Duration::from_secs(45))
+            .redirect(reqwest::redirect::Policy::none())
+            .build()?;
+        let mut req = client.get(self.url("/api/family/events?push=2"))
+            .header("Accept", "text/event-stream");
         if let Some(token) = &self.token {
-            req = req.set("Authorization", &format!("Bearer {token}"));
+            req = req.bearer_auth(token);
         }
-        if let Some(id) = last_event_id.as_deref() {
-            req = req.set("Last-Event-ID", id);
+        if let Some(id) = cursor.as_deref() {
+            req = req.header("Last-Event-ID", id);
         }
-        let resp = req.call().map_err(Self::map_err)?;
-        on_connected();
-        let reader = BufReader::new(resp.into_reader());
-        for line in reader.lines() {
-            let line = line.map_err(|e| e.to_string())?;
-            if let Some(id) = line.strip_prefix("id:") {
-                let id = id.trim();
-                if !id.is_empty() {
-                    *last_event_id = Some(id.to_string());
-                }
-            } else if let Some(data) = line.strip_prefix("data:") {
-                let data = data.trim();
-                if let Ok(ev) = serde_json::from_str::<SseEvent>(data) {
-                    on_event(ev);
+        let mut response = req.send().await?.error_for_status()?;
+        connected();
+        let mut frame = Vec::new();
+        while let Some(chunk) = response.chunk().await? {
+            for byte in chunk {
+                if byte == b'\r' { continue; }
+                frame.push(byte);
+                if frame.len() > 65536 { return Ok(()); }
+                if frame.ends_with(b"\n\n") {
+                    let text = String::from_utf8_lossy(&frame);
+                    if text.lines().any(|line| line == "event: board") {
+                        invalidate();
+                    }
+                    if let Some(id) = text.lines().find_map(|line| line.strip_prefix("id:")) {
+                        *cursor = Some(id.trim().to_owned());
+                    }
+                    frame.clear();
                 }
             }
         }
@@ -891,5 +879,47 @@ mod reaction_tests {
             json!({ "text": "Corrected text\nNew line", "revision": 6 }),
             |client| client.edit_message("42", "Corrected text\nNew line", 6),
         );
+    }
+}
+
+#[cfg(test)]
+mod live_tests {
+    use super::*;
+    use std::{io::Write, net::TcpListener, time::Instant};
+
+    #[test]
+    fn stream_commits_only_complete_frames_and_cancels_silent_reader() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            socket.set_read_timeout(Some(Duration::from_secs(4))).unwrap();
+            let mut reader = BufReader::new(&mut socket);
+            let mut headers = String::new();
+            while !headers.ends_with("\r\n\r\n") {
+                assert_ne!(reader.read_line(&mut headers).unwrap(), 0);
+            }
+            let headers = headers.to_lowercase();
+            assert!(headers.starts_with("get /api/family/events?push=2 "));
+            assert!(headers.contains("last-event-id: before"));
+            assert!(headers.contains("authorization: bearer sample"));
+            socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n: connected\n\nid: after\nevent: board\ndata: {}\n\nid: partial\n").unwrap();
+            assert_eq!(socket.read(&mut [0; 16]).unwrap(), 0);
+        });
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let client = BoardClient::new(format!("http://{address}"), Some("sample".into()));
+        let mut cursor = Some("before".into());
+        let mut received = 0;
+        let start = Instant::now();
+        runtime.block_on(async {
+            let result = tokio::time::timeout(Duration::from_secs(1),
+                client.stream_events(&mut cursor, || {}, || received += 1)).await;
+            assert!(result.is_err());
+        });
+        drop(runtime); // the per-subscription worker exits on cancellation
+        assert_eq!(received, 1);
+        assert_eq!(cursor.as_deref(), Some("after"));
+        server.join().unwrap();
+        assert!(start.elapsed() < Duration::from_secs(3));
     }
 }

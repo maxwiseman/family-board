@@ -88,6 +88,9 @@ final class BoardStore {
 
     private var liveTask: Task<Void, Never>?
     private var lastEventID: String?
+    private var pendingID: String?
+    private var refreshTask: Task<Void, Never>?
+    private var dirty = false
 
     init(service: any BoardService, me: SessionUser) {
         self.service = service
@@ -180,14 +183,13 @@ final class BoardStore {
     }
 
     private func setChannels(_ list: [Channel]) {
-        // Event streams only cover the private paths known at connection time.
-        let old = channels.value?.compactMap(\.directMemberId) ?? []
-        let added = !Set(list.compactMap(\.directMemberId)).isSubset(of: old)
-        channels.value = list
-        if added, liveTask != nil {
-            stopLive()
-            startLive()
+        let paths = Set(list.map(\.path))
+        feeds = feeds.filter { !$0.key.hasPrefix("private/") || paths.contains($0.key) }
+        threads = threads.filter {
+            guard let path = $0.value.value?.message.channel else { return false }
+            return !path.hasPrefix("private/") || paths.contains(path)
         }
+        channels.value = list
     }
 
     // MARK: Writing
@@ -279,14 +281,18 @@ final class BoardStore {
                 self.liveState = .connecting
                 do {
                     let lines = try await self.service.eventLines(lastEventID: self.lastEventID)
+                    guard !Task.isCancelled else { return }
                     self.liveState = .live
                     delay = .seconds(1)
+                    self.pendingID = nil
                     for try await line in lines {
+                        guard !Task.isCancelled else { return }
                         self.handle(line: line)
                     }
                 } catch {
                     if Task.isCancelled { return }
                 }
+                guard !Task.isCancelled else { return }
                 self.liveState = .offline
                 try? await Task.sleep(for: delay)
                 delay = min(delay * 2, .seconds(30))
@@ -297,50 +303,41 @@ final class BoardStore {
     func stopLive() {
         liveTask?.cancel()
         liveTask = nil
+        lastEventID = nil // a foreground subscription always requests a fresh snapshot
+        refreshTask?.cancel()
+        refreshTask = nil
         liveState = .offline
-    }
-
-    private struct Event: Decodable {
-        struct Ref: Decodable { let id: String?; let channel: String?; let re: String? }
-        let type: String
-        let payload: Ref?
-        let message: Ref?
     }
 
     private func handle(line: String) {
         if line.hasPrefix("id:") {
             let id = line.dropFirst(3).trimmingCharacters(in: .whitespaces)
-            if !id.isEmpty { lastEventID = id }
+            if !id.isEmpty { pendingID = id }
             return
         }
-        guard line.hasPrefix("data:"),
-              let data = line.dropFirst(5).trimmingCharacters(in: .whitespaces).data(using: .utf8),
-              let event = try? JSONDecoder().decode(Event.self, from: data) else { return }
-        apply(event)
-    }
-
-    /// Reloads exactly what an event touches (same rules as the web app's live.ts).
-    private func apply(_ event: Event) {
-        let channel = event.message?.channel ?? event.payload?.channel
-        let id = event.message?.id ?? event.payload?.id
-        let root = event.message?.re ?? event.payload?.re ?? id
-        Task {
-            if let channel, feeds[channel] != nil { await loadFeed(channel) }
-            if let root, threads[root] != nil { await loadThread(root) }
-            else if event.type == "message.edited", let channel {
-                // Some edit frames carry only a channel or a reply ID. Use the local cache to
-                // find the open root without asking for anything outside the event's channel.
-                let roots = threads.compactMap { key, cached -> String? in
-                    guard let thread = cached.value, thread.message.channel == channel else { return nil }
-                    if let id, !thread.replies.contains(where: { $0.id == id }) { return nil }
-                    return key
+        guard line.hasPrefix("data:") else { return }
+        if let pendingID { lastEventID = pendingID }
+        pendingID = nil
+        dirty = true
+        guard refreshTask == nil else { return }
+        refreshTask = Task { [weak self] in
+            guard let self else { return }
+            while self.dirty {
+                self.dirty = false
+                await self.loadChannels()
+                guard !Task.isCancelled else { return }
+                await self.loadTasks()
+                for channel in Array(self.feeds.keys) {
+                    guard !Task.isCancelled else { return }
+                    await self.loadFeed(channel)
                 }
-                for key in roots { await loadThread(key) }
+                for id in Array(self.threads.keys) {
+                    guard !Task.isCancelled else { return }
+                    await self.loadThread(id)
+                }
+                guard !Task.isCancelled else { return }
             }
-            if tasks.value != nil { await loadTasks() }
-            if event.type == "channel.created" || (event.type == "message.posted" && event.message?.re == nil) {
-                await loadChannels()
-            }
+            self.refreshTask = nil
         }
     }
 }

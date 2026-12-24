@@ -11,11 +11,18 @@ export function scopedEvents(
 	source: ReadableStream<Uint8Array>,
 	memberId: string,
 	privatePaths: Set<string>,
+	modern = false,
 ) {
 	const decoder = new TextDecoder();
 	let buffer = "";
 	return source.pipeThrough(
 		new TransformStream<Uint8Array, Uint8Array>({
+			start(controller) {
+				if (modern)
+					controller.enqueue(
+						encoder.encode('event: board\ndata: {"type":"invalidate"}\n\n'),
+					);
+			},
 			async transform(chunk, controller) {
 				buffer += decoder.decode(chunk, { stream: true });
 				if (buffer.length > 512 * 1024)
@@ -28,7 +35,19 @@ export function scopedEvents(
 					// A new DM has no Board event until someone posts. On heartbeat, notify
 					// the recipient and end the stale stream so it reconnects with access.
 					if (frame.startsWith(": ping")) {
-						const added = (await privateChannelsFor(memberId)).find(
+						const channels = await privateChannelsFor(memberId);
+						if (
+							modern &&
+							(channels.length !== privatePaths.size ||
+								channels.some((c) => !privatePaths.has(c.path)))
+						) {
+							controller.enqueue(
+								encoder.encode('event: board\ndata: {"type":"invalidate"}\n\n'),
+							);
+							controller.terminate();
+							return;
+						}
+						const added = channels.find(
 							(c) => c.directMemberId && !privatePaths.has(c.path),
 						);
 						if (added) {

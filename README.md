@@ -257,3 +257,38 @@ such as `Family-Board-0.1.0-mac-arm64.pkg` and leave the full package filename
 unchanged. Replace the signed feed last. Do not put uploads, account data,
 credentials, signing keys, or source archives in these paths. An installer
 link does not grant access to any board or channel.
+
+## Live updates and release checks
+
+Set the server-only `FAMILY_BOARD_REDIS_URL` to a dedicated TLS Redis URL
+(`rediss://`) in the target deployment. Use a separate instance per environment.
+Only local tests accept unencrypted loopback. With no URL the server retains
+the original SDK stream for rollout and rollback. That mode still uses Postgres
+while connected. A configured broker outage closes subscriptions for retry
+and never switches to database polling.
+
+The Board watcher publishes after writes. Membership changes also wake both
+new and removed members after commit, including empty DMs. Each user's Redis
+topic is keyed with the server secret. Redis holds only a random revision
+for seven days and publishes that revision on change. The client never
+connects to Redis. The SSE endpoint subscribes before comparing the retained
+revision, authenticates before delivery, and sends clients an invalidation.
+All content comes from the normal authorized APIs. A signed Last-Event-ID
+is bound to the session credential and client protocol, and permits idle
+stream rotation without a session query. Old clients receive filtered refs
+from a bounded Board read on wake. The independent MCP watcher remains enabled.
+
+For local testing start an isolated Redis-compatible server on loopback and
+run from apps/web, with TEST_REDIS_URL set to its loopback URL:
+
+    bun scripts/test-push.ts
+    bun scripts/test-push-route.mjs
+    bun scripts/test-live-web.mjs
+
+The route test mocks auth and membership with synthetic users. For rollout,
+check the production revision and broker config, then verify that a foreground
+client gets a fresh snapshot, a second client sees a post and reaction, and a
+removed member loses access. Check rotation with an unchanged revision and
+observe Neon suspend operations after at least five minutes without other
+requests. OAuth and MCP traffic can wake it independently. Roll back by
+removing the broker URL and redeploying this compatible version.

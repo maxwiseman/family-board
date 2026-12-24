@@ -164,7 +164,6 @@ export function prefetchBoard(path: string) {
 
 /** Drops cached copies (e.g. after a profile change alters every message's author). */
 const subscribers = new Set<{ path: string; reload: () => void }>();
-let liveConnected = false;
 
 /** Drops cached copies matching `match` and reloads any query on screen that shows one. */
 export function invalidateBoard(match: (path: string) => boolean) {
@@ -177,10 +176,6 @@ export function invalidateBoard(match: (path: string) => boolean) {
 export function isChannelFeed(path: string, channel: string) {
 	const feed = `/api/family/threads?channel=${encodeURIComponent(channel)}`;
 	return path === feed || path.startsWith(`${feed}&`);
-}
-
-export function setLiveConnected(connected: boolean) {
-	liveConnected = connected;
 }
 
 export function clearBoardCache() {
@@ -229,30 +224,11 @@ export function useBoardQuery<T>(path: string | null, revision: number) {
 			}
 		}
 		void load();
-		const refresh = () => {
-			if (document.visibilityState === "visible") void load();
-		};
-		// Live events reload this query when something it shows changes; polling is only the
-		// fallback for while the live stream is down.
 		const subscriber = { path: queryPath, reload: () => void load() };
 		subscribers.add(subscriber);
-		const timer = window.setInterval(() => {
-			if (
-				!liveConnected ||
-				queryPath === "/api/family/channels" ||
-				queryPath.startsWith("/api/family/threads") ||
-				queryPath.startsWith("/api/family/tasks")
-			)
-				refresh();
-		}, 15_000);
-		window.addEventListener("focus", refresh);
-		document.addEventListener("visibilitychange", refresh);
 		return () => {
 			controller.abort();
 			subscribers.delete(subscriber);
-			window.clearInterval(timer);
-			window.removeEventListener("focus", refresh);
-			document.removeEventListener("visibilitychange", refresh);
 		};
 	}, [path, revision]);
 	// Until this path's own response arrives, show the cached copy if there is one.
