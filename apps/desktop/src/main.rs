@@ -28,6 +28,7 @@ fn init() -> AppState {
 }
 
 fn on_key(s: &mut AppState, ev: &KeyEvent, _: &mut Tx) -> bool {
+    s.activity();
     if matches!(ev.key, Key::Escape) {
         if s.modal != ActiveModal::None {
             s.close_modal();
@@ -63,6 +64,7 @@ fn main() {
         }),
         poll: Some(|s: &mut AppState, _, tx: &mut Tx| {
             let changed = s.poll_events();
+            s.check_idle(tx);
             if matches!(s.update_status, state::UpdateStatus::Restarting) {
                 tx.quit();
             }
@@ -102,5 +104,9 @@ fn main() {
         ..AppSpec::new("Family Board", (1180.0, 740.0), init, ui::view)
     };
 
-    App::new(spec).chrome(chrome).transparent(true).run();
+    App::new(spec)
+        .on_focus(|s, focused, _| s.window_focus(focused))
+        .chrome(chrome)
+        .transparent(true)
+        .run();
 }

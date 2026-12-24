@@ -164,13 +164,7 @@ export default function Dashboard({
 		"/api/family/tasks",
 		revision,
 	);
-	const liveStatus = useLiveBoard(
-		(channelQuery.data?.channels ?? [])
-			.filter((c) => c.private)
-			.map((c) => c.path)
-			.sort()
-			.join(","),
-	);
+	const liveStatus = useLiveBoard();
 	const detailQuery = useBoardQuery<Thread>(
 		view !== "settings" && selected
 			? `/api/family/threads/${encodeURIComponent(selected)}`

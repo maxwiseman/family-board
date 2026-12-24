@@ -1,9 +1,9 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
-
 import { Pool, type PoolClient } from "pg";
 import { z } from "zod";
 import { ENV } from "@/env.server";
+import { publishMembership } from "./push-publish";
 
 const pool = new Pool({
 	connectionString: ENV.DATABASE_URL,
@@ -203,7 +203,7 @@ export async function createPrivateChannel(
 	syncGrant: SyncNativeGrant,
 ) {
 	const title = name.parse(label);
-	return changeMembership(async (client) => {
+	const result = await changeMembership(async (client) => {
 		const path = await insertChannel(
 			client,
 			ownerId,
@@ -211,8 +211,10 @@ export async function createPrivateChannel(
 			members,
 			syncGrant,
 		);
-		return { path, name: title, private: true, canManage: true };
+		return { path, name: title, private: true as const, canManage: true };
 	});
+	await publishMembership([ownerId, ...members]);
+	return result;
 }
 
 export async function openDirectMessage(
@@ -224,11 +226,13 @@ export async function openDirectMessage(
 	if (peer === userId)
 		throw new ChannelAccessError(400, "Choose another family member.");
 	// Serialize both directions with ordinary membership changes and limit checks.
-	return changeMembership(async (client) => {
+	let created = false;
+	const result = await changeMembership(async (client) => {
 		const existing = (await privateChannelsFor(userId, client)).find(
 			(c) => c.directMemberId === memberId,
 		);
 		if (existing) return existing;
+		created = true;
 		const [first, second] = userId < peer ? [userId, peer] : [peer, userId];
 		const path = await insertChannel(
 			client,
@@ -244,6 +248,8 @@ export async function openDirectMessage(
 		if (!channel) throw new ChannelAccessError(404, "Conversation not found.");
 		return channel;
 	});
+	if (created) await publishMembership([userId, peer]);
+	return result;
 }
 
 export async function channelMembers(ownerId: string, channel: string) {
@@ -265,7 +271,8 @@ export async function setChannelMembers(
 	syncGrant: SyncNativeGrant,
 ) {
 	const path = privatePath.parse(channel);
-	return changeMembership(async (client) => {
+	const affected: string[] = [];
+	const result = await changeMembership(async (client) => {
 		const check = await client.query(
 			"SELECT 1 FROM family_private_channel WHERE path=$1 AND owner_id=$2 AND direct_member_id IS NULL FOR UPDATE",
 			[path, ownerId],
@@ -284,8 +291,11 @@ export async function setChannelMembers(
 			memberIds,
 			before.rows.map((row) => row.user_id),
 		);
+		affected.push(...memberIds, ...before.rows.map((row) => row.user_id));
 		return { memberIds };
 	});
+	await publishMembership(affected);
+	return result;
 }
 
 export async function registerPrivateAttachment(id: string, path: string) {

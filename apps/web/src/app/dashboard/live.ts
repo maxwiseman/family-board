@@ -1,99 +1,73 @@
 "use client";
 
 import { useEffect, useState } from "react";
-
-import { invalidateBoard, setLiveConnected } from "./board-api";
-
-type BoardEvent = {
-	type: string;
-	payload?: { channel?: string; re?: string | null; id?: string };
-	message?: { id?: string; channel?: string; re?: string | null } | null;
-};
+import { invalidateBoard } from "./board-api";
 
 export type LiveStatus = "connecting" | "live" | "offline";
 
-/**
- * Follows the board's live event stream and reloads exactly what each event touches: the
- * channel's feed, the thread, the task lists, and the channel list for new channels.
- * EventSource reconnects by itself and resumes from the last event it saw.
- */
-export function useLiveBoard(privatePaths: string) {
+export function useLiveBoard() {
 	const [status, setStatus] = useState<LiveStatus>("connecting");
-
-	// The stream snapshots private grants when it opens. Reconnect when the list changes.
-	// biome-ignore lint/correctness/useExhaustiveDependencies: privatePaths identifies the server-side scope.
 	useEffect(() => {
-		const paths = new Set<string>();
-		let tasks = false;
+		let source: EventSource | undefined;
 		let flush: number | undefined;
+		let retry: number | undefined;
+		let delay = 1000;
 
-		// Batch bursts (a task claim + reply + label) into one round of reloads.
-		function schedule() {
-			if (flush !== undefined) return;
-			flush = window.setTimeout(() => {
-				flush = undefined;
-				const touched = new Set(paths);
-				const touchTasks = tasks;
-				paths.clear();
-				tasks = false;
-				invalidateBoard(
-					(path) =>
-						touched.has(path) ||
-						(touchTasks && path.startsWith("/api/family/tasks")),
-				);
-			}, 150);
+		function stop() {
+			source?.close();
+			source = undefined;
+			window.clearTimeout(retry);
+			window.clearTimeout(flush);
+			flush = undefined;
 		}
 
-		function handle(event: BoardEvent) {
-			const channel = event.message?.channel ?? event.payload?.channel;
-			const id = event.message?.id ?? event.payload?.id;
-			const root = event.message?.re ?? event.payload?.re ?? id;
-			if (channel) {
-				const feed = `/api/family/threads?channel=${encodeURIComponent(channel)}`;
-				paths.add(feed);
-				paths.add(`${feed}&replies=inline`);
-			}
-			if (root) paths.add(`/api/family/threads/${encodeURIComponent(root)}`);
-			if (id && id !== root)
-				paths.add(`/api/family/threads/${encodeURIComponent(id)}`);
-			if (
-				event.type === "channel.created" ||
-				(event.type === "message.posted" && !event.message?.re)
-			) {
-				paths.add("/api/family/channels");
-			}
-			// Task changes, and any activity in a task thread, can move cards on the board.
-			tasks = true;
-			schedule();
+		function start() {
+			if (source || document.hidden || !navigator.onLine) return;
+			window.clearTimeout(retry);
+			setStatus("connecting");
+			const current = new EventSource("/api/family/events?push=2");
+			source = current;
+			current.onopen = () => {
+				if (current !== source) return;
+				delay = 1000;
+				setStatus("live");
+			};
+			current.onerror = () => {
+				if (current !== source) return;
+				setStatus("offline");
+				// Normal stream rotation preserves Last-Event-ID automatically.
+				if (current.readyState === EventSource.CLOSED) {
+					source = undefined;
+					retry = window.setTimeout(start, delay);
+					delay = Math.min(60000, delay * 2);
+				}
+			};
+			current.addEventListener("board", () => {
+				if (current !== source || flush !== undefined) return;
+				flush = window.setTimeout(() => {
+					flush = undefined;
+					if (!document.hidden) invalidateBoard(() => true);
+				}, 150);
+			});
 		}
-
-		const source = new EventSource("/api/family/events");
-		source.onopen = () => {
-			setLiveConnected(true);
-			setStatus("live");
-		};
-		source.onerror = () => {
-			setLiveConnected(false);
-			setStatus(
-				source.readyState === EventSource.CLOSED ? "offline" : "connecting",
-			);
-		};
-		source.addEventListener("board", (message) => {
-			try {
-				handle(
-					JSON.parse((message as MessageEvent<string>).data) as BoardEvent,
-				);
-			} catch {
-				// Ignore a malformed frame; the next event or poll catches up.
-			}
-		});
-
+		function visibility() {
+			if (document.hidden) stop();
+			else start();
+		}
+		start();
+		document.addEventListener("visibilitychange", visibility);
+		window.addEventListener("pagehide", stop);
+		window.addEventListener("pageshow", start);
+		window.addEventListener("offline", stop);
+		window.addEventListener("online", start);
 		return () => {
-			source.close();
-			setLiveConnected(false);
-			if (flush !== undefined) window.clearTimeout(flush);
+			stop();
+			document.removeEventListener("visibilitychange", visibility);
+			window.removeEventListener("pagehide", stop);
+			window.removeEventListener("pageshow", start);
+			window.removeEventListener("offline", stop);
+			window.removeEventListener("online", start);
 		};
-	}, [privatePaths]);
-
+	}, []);
 	return status;
 }

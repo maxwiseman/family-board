@@ -46,7 +46,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         AuthPhase::SignedIn(_) => workspace_view(s, cx, &th, &kit),
     };
 
-    if s.modal != ActiveModal::None {
+    let shell = if s.modal != ActiveModal::None {
         el().key("app-shell")
             .w_full()
             .h_full()
@@ -54,7 +54,11 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
             .child(modal_overlay(s, &th, &kit))
     } else {
         el().key("app-shell").w_full().h_full().child(root)
-    }
+    };
+    shell.on_pointer_move_local(|s: &mut AppState, _, tx| {
+        s.activity();
+        tx.live_only();
+    })
 }
 
 fn brand_mark(th: &BoardTheme, size: f32) -> El {
